@@ -304,6 +304,7 @@ But these only live in <head> if browseMail is true.
     {"br", 1, 0, 2, 1, 0},
     {"center",0,1, 0, 0, 0},
     {"comment", 0, 0, 1, 0, 0},
+    {"details", 0, 1, 0, 0, 0},
     {"div",0,1, 0, 1, 0},
     {"dl",0,1, 0, 1, 0},
     {"dt",0,0, 0, 1, "dl"},
