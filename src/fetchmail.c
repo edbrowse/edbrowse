@@ -17,7 +17,7 @@ struct MHINFO {
     char from[MHLINE];
     char reply[MHLINE];
     char date[MHLINE];
-    char boundary[MHLINE];
+    char *boundary;
     char *pretext;
     int boundlen;
 // recipients and cc recipients
@@ -63,6 +63,7 @@ static void freeMailInfo(struct MHINFO *w)
     nzFree(w->pretext);
     nzFree(w->tolist);
     nzFree(w->cclist);
+    nzFree(w->boundary);
     if(w->startAllocated) nzFree(w->start);
     nzFree(w);
 }
@@ -2733,7 +2734,7 @@ static void ctExtras(struct MHINFO *w, const char *s, const char *t)
 			}
 			ar = q;
 			w->boundlen = ar - al;
-			strncpy(w->boundary, al, ar - al);
+			w->boundary = pullString1(al, ar);
 			break;
 		}
 	}			// multi or alt
@@ -2888,487 +2889,399 @@ static void extractLessGreater(char *s)
  * This routine is recursive. */
 static struct MHINFO *headerGlean(char *start, char *end, bool top)
 {
-	char *s, *t, *q;
-	char *vl, *vr;		/* value left and value right */
-	char *pretext;
-	struct MHINFO *w;
-	int j;
+    char *s, *t, *q;
+    char *vl, *vr; // value left and value right
+    char *pretext;
+    struct MHINFO *w;
+    int j;
 
-/* defaults */
-	w = allocZeroMem(sizeof(struct MHINFO));
-	initList(&w->components);
-	w->ct = CT_OTHER;
+    w = allocZeroMem(sizeof(struct MHINFO));
+// defaults
+    initList(&w->components);
+    w->ct = CT_OTHER;
 // email sometimes has no content-type and no components - treat it as text.
-	if(top) w->ct = CT_TEXT;
-	w->ce = CE_8BIT;
-	w->andOthers = false;
-	w->tolist = initString(&w->tolen);
-	w->cclist = initString(&w->cclen);
-	w->start = start, w->end = end;
+    if(top) w->ct = CT_TEXT;
+    w->ce = CE_8BIT;
+    w->andOthers = false;
+    w->tolist = initString(&w->tolen);
+    w->cclist = initString(&w->cclen);
+    w->start = start, w->end = end;
 
 // join lines together
-	for(s = t = start; s < end; ++s) {
-		if(*s == '\n') {
-			if(s == end - 1 || s[1] == '\n')
-				break;
-			if(s[1] == ' ' || s[1] == '\t')
-				continue; // join lines together
-			}
-		*t++ = *s;
-	}
+    for(s = t = start; s < end; ++s) {
+        if(*s == '\n') {
+            if(s == end - 1 || s[1] == '\n') break;
+            if(s[1] == ' ' || s[1] == '\t') continue;
+        }
+        *t++ = *s;
+    }
 
 // I don't know what to do with the gap.
-	while(t < s)
-		*t++ = '\n';
+    while(t < s)
+        *t++ = '\n';
 
 // step through the header lines
-	for (s = start; s < end; s = t + 1) {
-		char quote;
-		t = strchr(s, '\n');
-		if (!t)
-			t = end - 1;	// should never happen
-		if (t == s)
-			break;	// empty line, end of headers
+    for (s = start; s < end; s = t + 1) {
+        char quote;
+        t = strchr(s, '\n');
+        if (!t) t = end - 1; // should not happen
+        if (t == s) break; // empty line, end of headers
 
 // find the lead word
-		for (q = s; isalnumByte(*q) || *q == '_' || *q == '-'; ++q) ;
-		if (q == s)
-			continue;	// should never happen
-		if (*q++ != ':')
-			continue;	// should never happen
-		for (vl = q; *vl == ' ' || *vl == '\t'; ++vl) ;
-		for (vr = t; vr > vl && (vr[-1] == ' ' || vr[-1] == '\t'); --vr) ;
-		if (vr == vl)
-			continue;	// empty
+        for (q = s; isalnumByte(*q) || *q == '_' || *q == '-'; ++q) ;
+        if (q == s) continue; // should not happen
+        if (*q++ != ':') continue; // should not happen
+        for (vl = q; *vl == ' ' || *vl == '\t'; ++vl) ;
+        for (vr = t; vr > vl && (vr[-1] == ' ' || vr[-1] == '\t'); --vr) ;
+        if (vr == vl) continue; // empty
 
 // This is sort of a switch statement on the word
-		if (memEqualCI(s, "subject:", q - s)) {
-			if (w->subject[0]) continue;
+        if (memEqualCI(s, "subject:", q - s)) {
+            if (w->subject[0]) continue;
 // get rid of forward/reply prefixes
-			for (q = vl; q < vr; ++q) {
-				static const char *const prefix[] = {
-					"re", "sv", "fwd", 0
-				};
-				if (!isalphaByte(*q))
-					continue;
-				if (q > vl && isalnumByte(q[-1]))
-					continue;
-				for (j = 0; prefix[j]; ++j)
-					if (memEqualCI
-					    (q, prefix[j], strlen(prefix[j])))
-						break;
-				if (!prefix[j])
-					continue;
-				j = strlen(prefix[j]);
-				if (!strchr(":-,;", q[j]))
-					continue;
-				++j;
-				while (q + j < vr && q[j] == ' ')
-					++j;
-				memmove(q, q + j, vr - q - j);
-				vr -= j;
-				--q;	/* try again */
-			}
+            for (q = vl; q < vr; ++q) {
+                static const char *const prefix[] = {
+                  "re", "sv", "fwd", 0
+                };
+                if (!isalphaByte(*q)) continue;
+                if (q > vl && isalnumByte(q[-1])) continue;
+                for (j = 0; prefix[j]; ++j)
+                    if (memEqualCI(q, prefix[j], strlen(prefix[j]))) break;
+                if (!prefix[j]) continue;
+                j = strlen(prefix[j]);
+                if (!strchr(":-,;", q[j])) continue;
+                ++j;
+                while (q + j < vr && q[j] == ' ') ++j;
+                memmove(q, q + j, vr - q - j);
+                vr -= j;
+                --q; // try again
+            }
 // is it too long?
 // Should print out an error or something.
-			if (vr - vl > MHLINE - 1)
-				vr = vl + MHLINE - 1;
-			strncpy(w->subject, vl, vr - vl);
-			mhReformat((vl = w->subject));
-			vr = vl + strlen(vl);
-			isoDecode(vl, &vr);
-			*vr = 0;
-			continue;
-		}
+            if (vr - vl > MHLINE - 1)
+                vr = vl + MHLINE - 1;
+            strncpy(w->subject, vl, vr - vl);
+            mhReformat((vl = w->subject));
+            vr = vl + strlen(vl);
+            isoDecode(vl, &vr);
+            *vr = 0;
+            continue;
+        }
 
-		if (memEqualCI(s, "reply-to:", q - s)) {
-			if (w->reply[0]) continue;
-			if (vr - vl > MHLINE - 1)
-				vr = vl + MHLINE - 1;
-			strncpy(w->reply, vl, vr - vl);
-			continue;
-		}
+        if (memEqualCI(s, "reply-to:", q - s)) {
+            if (w->reply[0]) continue;
+            if (vr - vl > MHLINE - 1)
+                vr = vl + MHLINE - 1;
+            strncpy(w->reply, vl, vr - vl);
+            continue;
+        }
 
-		if (memEqualCI(s, "message-id:", q - s)) {
-			if (w->mid[0]) continue;
-			if (vr - vl > MHLINE - 1)
-				vr = vl + MHLINE - 1;
-			strncpy(w->mid, vl, vr - vl);
-			continue;
-		}
+        if (memEqualCI(s, "message-id:", q - s)) {
+            if (w->mid[0]) continue;
+            if (vr - vl > MHLINE - 1)
+                vr = vl + MHLINE - 1;
+            strncpy(w->mid, vl, vr - vl);
+            continue;
+        }
 
-		if (memEqualCI(s, "references:", q - s)) {
-			if (w->ref[0]) continue;
-			if (vr - vl > MHLINE - 1)
-				vr = vl + MHLINE - 1;
-			strncpy(w->ref, vl, vr - vl);
-			continue;
-		}
+        if (memEqualCI(s, "references:", q - s)) {
+            if (w->ref[0]) continue;
+            if (vr - vl > MHLINE - 1)
+                vr = vl + MHLINE - 1;
+            strncpy(w->ref, vl, vr - vl);
+            continue;
+        }
 
-		if (memEqualCI(s, "from:", q - s)) {
-			if (w->from[0]) continue;
-			if (vr - vl > MHLINE - 1)
-				vr = vl + MHLINE - 1;
-			isoDecode(vl, &vr);
-			strncpy(w->from, vl, vr - vl);
-			mhReformat(w->from);
-			continue;
-		}
+        if (memEqualCI(s, "from:", q - s)) {
+            if (w->from[0]) continue;
+            if (vr - vl > MHLINE - 1)
+                vr = vl + MHLINE - 1;
+            isoDecode(vl, &vr);
+            strncpy(w->from, vl, vr - vl);
+            mhReformat(w->from);
+            continue;
+        }
 
-		if (memEqualCI(s, "date:", q - s)
-		    || memEqualCI(s, "sent:", q - s)) {
-			if (w->date[0]) continue;
+        if (memEqualCI(s, "date:", q - s)
+        || memEqualCI(s, "sent:", q - s)) {
+            if (w->date[0]) continue;
 // don't need the weekday, seconds, or timezone
-			if (vr - vl > 5 &&
-			    isalphaByte(vl[0]) && isalphaByte(vl[1])
-			    && isalphaByte(vl[2]) && vl[3] == ','
-			    && vl[4] == ' ')
-				vl += 5;
-			if (vr - vl > MHLINE - 1) // should never happen
-				vr = vl + MHLINE - 1;
-			strncpy(w->date, vl, vr - vl);
-			q = strrchr(w->date, ':');
-			if (q)
-				*q = 0;
-			continue;
-		}
+            if (vr - vl > 5 &&
+              isalphaByte(vl[0]) && isalphaByte(vl[1])
+              && isalphaByte(vl[2]) && vl[3] == ','
+              && vl[4] == ' ')
+                vl += 5;
+            if (vr - vl > MHLINE - 1) // should not happen
+                vr = vl + MHLINE - 1;
+            strncpy(w->date, vl, vr - vl);
+            q = strrchr(w->date, ':');
+            if (q) *q = 0;
+            continue;
+        }
 
-		if (memEqualCI(s, "to:", q - s)) {
-			if (w->tolen)
-				stringAndChar(&w->tolist, &w->tolen, ',');
-			stringAndBytes(&w->tolist, &w->tolen, q, vr - q);
-			if (w->to[0])
-				continue;
-			if (vr - vl > MHLINE - 1)
-				vr = vl + MHLINE - 1;
-			strncpy(w->to, vl, vr - vl);
+        if (memEqualCI(s, "to:", q - s)) {
+            if (w->tolen) stringAndChar(&w->tolist, &w->tolen, ',');
+            stringAndBytes(&w->tolist, &w->tolen, q, vr - q);
+            if (w->to[0]) continue;
+            if (vr - vl > MHLINE - 1)
+                vr = vl + MHLINE - 1;
+            strncpy(w->to, vl, vr - vl);
 // Only retain the first recipient
-			quote = 0;
-			for (q = w->to; *q; ++q) {
-				if (*q == ',' && !quote) {
-					w->andOthers = true;
-					break;
-				}
-				if (*q == '"') {
-					if (!quote)
-						quote = *q;
-					else if (quote == *q)
-						quote = 0;
-					continue;
-				}
-				if (*q == '<') {
-					if (!quote)
-						quote = *q;
-					continue;
-				}
-				if (*q == '>') {
-					if (quote == '<')
-						quote = 0;
-					continue;
-				}
-			}
-			*q = 0;	/* cut it off at the comma */
-			continue;
-		}
+            quote = 0;
+            for (q = w->to; *q; ++q) {
+                if (*q == ',' && !quote) {
+                    w->andOthers = true;
+                    break;
+                }
+                if (*q == '"') {
+                    if (!quote) quote = *q;
+                    else if (quote == *q) quote = 0;
+                    continue;
+                }
+                if (*q == '<') {
+                    if (!quote) quote = *q;
+                    continue;
+                }
+                if (*q == '>') {
+                    if (quote == '<') quote = 0;
+                    continue;
+                }
+            }
+            *q = 0; // cut it off at the comma
+            continue;
+        }
 
-		if (memEqualCI(s, "cc:", q - s)) {
-			if (w->cclen)
-				stringAndChar(&w->cclist, &w->cclen, ',');
-			stringAndBytes(&w->cclist, &w->cclen, q, vr - q);
-			w->andOthers = true;
-			continue;
-		}
+        if (memEqualCI(s, "cc:", q - s)) {
+            if (w->cclen) stringAndChar(&w->cclist, &w->cclen, ',');
+            stringAndBytes(&w->cclist, &w->cclen, q, vr - q);
+            w->andOthers = true;
+            continue;
+        }
 
-		if (memEqualCI(s, "content-type:", q - s)) {
-			if (memEqualCI(vl, "application/pgp-signature", 25))
-				w->pgp = true;
-			if (memEqualCI(vl, "text", 4))
-				w->ct = CT_RICH;
-			if (memEqualCI(vl, "text/html", 9))
-				w->ct = CT_HTML;
-			if (memEqualCI(vl, "text/plain", 10))
-				w->ct = CT_TEXT;
-			if (memEqualCI(vl, "application", 11))
-				w->ct = CT_APPLIC;
-			if (memEqualCI(vl, "multipart", 9))
-				w->ct = CT_MULTI;
-			if (memEqualCI(vl, "multipart/alternative", 21))
-				w->ct = CT_ALT;
-			if (memEqualCI(vl, "multipart/related", 17))
-				w->ct = CT_ALT;
+        if (memEqualCI(s, "content-type:", q - s)) {
+            if (memEqualCI(vl, "application/pgp-signature", 25))
+                w->pgp = true;
+            if (memEqualCI(vl, "text", 4))
+                w->ct = CT_RICH;
+            if (memEqualCI(vl, "text/html", 9))
+                w->ct = CT_HTML;
+            if (memEqualCI(vl, "text/plain", 10))
+                w->ct = CT_TEXT;
+            if (memEqualCI(vl, "application", 11))
+                w->ct = CT_APPLIC;
+            if (memEqualCI(vl, "multipart", 9))
+                w->ct = CT_MULTI;
+            if (memEqualCI(vl, "multipart/alternative", 21))
+                w->ct = CT_ALT;
+            if (memEqualCI(vl, "multipart/related", 17))
+                w->ct = CT_ALT;
 
-			ctExtras(w, s, t);
-			continue;
-		}
+            ctExtras(w, s, t);
+            continue;
+        }
 
-		if (memEqualCI(s, "content-disposition:", q - s)) {
-			if (memEqualCI(vl, "attachment", 10)) {
-				w->dispat = true;
-				ctExtras(w, s, t);
-			}
-			continue;
-		}
+        if (memEqualCI(s, "content-disposition:", q - s)) {
+            if (memEqualCI(vl, "attachment", 10)) {
+                w->dispat = true;
+                ctExtras(w, s, t);
+            }
+            continue;
+        }
 
-		if (memEqualCI(s, "content-transfer-encoding:", q - s)) {
-			if (memEqualCI(vl, "quoted-printable", 16))
-				w->ce = CE_QP;
-			if (memEqualCI(vl, "7bit", 4))
-				w->ce = CE_7BIT;
-			if (memEqualCI(vl, "8bit", 4))
-				w->ce = CE_8BIT;
-			if (memEqualCI(vl, "base64", 6))
-				w->ce = CE_64;
-			continue;
-		}
+        if (memEqualCI(s, "content-transfer-encoding:", q - s)) {
+            if (memEqualCI(vl, "quoted-printable", 16))
+                w->ce = CE_QP;
+            if (memEqualCI(vl, "7bit", 4))
+                w->ce = CE_7BIT;
+            if (memEqualCI(vl, "8bit", 4))
+                w->ce = CE_8BIT;
+            if (memEqualCI(vl, "base64", 6))
+                w->ce = CE_64;
+            continue;
+        }
 
-	}			// loop over lines
+    } // loop over lines
 
-/* make sure there's room for a final nl */
-	stringAndChar(&w->tolist, &w->tolen, ' ');
-	stringAndChar(&w->cclist, &w->cclen, ' ');
-	extractEmailAddresses(w->tolist);
-	extractEmailAddresses(w->cclist);
+// make sure there's room for a final nl
+    stringAndChar(&w->tolist, &w->tolen, ' ');
+    stringAndChar(&w->cclist, &w->cclen, ' ');
+    extractEmailAddresses(w->tolist);
+    extractEmailAddresses(w->cclist);
 
-	w->start = start = s + 1;
+    w->start = start = s + 1;
 
-/* Fix up reply and from lines.
- * From should be the name, reply the address. */
-	if (!w->from[0])
-		strcpy(w->from, w->reply);
-	if (!w->reply[0])
-		strcpy(w->reply, w->from);
-	if (w->from[0] == '"') {
-		strmove(w->from, w->from + 1);
-		q = strchr(w->from, '"');
-		if (q)
-			*q = 0;
-	}
-	vl = strchr(w->from, '<');
-	vr = strchr(w->from, '>');
-	if (vl && vr && vl < vr) {
-		while (vl > w->from && vl[-1] == ' ')
-			--vl;
-		*vl = 0;
-	}
-	extractLessGreater(w->reply);
-/* get rid of (name) comment */
-	vl = strchr(w->reply, '(');
-	vr = strchr(w->reply, ')');
-	if (vl && vr && vl < vr) {
-		while (vl > w->reply && vl[-1] == ' ')
-			--vl;
-		*vl = 0;
-	}
-/* no @ means it's not an email address */
-	if (!strchr(w->reply, '@'))
-		w->reply[0] = 0;
-	if (stringEqual(w->reply, w->from))
-		w->from[0] = 0;
-	extractLessGreater(w->to);
-	extractLessGreater(w->mid);
-	extractLessGreater(w->ref);
+// Fix up reply and from lines.
+// From should be the name, reply the address.
+    if (!w->from[0])
+        strcpy(w->from, w->reply);
+    if (!w->reply[0])
+        strcpy(w->reply, w->from);
+    if (w->from[0] == '"') {
+        strmove(w->from, w->from + 1);
+        q = strchr(w->from, '"');
+        if (q) *q = 0;
+    }
+    vl = strchr(w->from, '<');
+    vr = strchr(w->from, '>');
+    if (vl && vr && vl < vr) {
+        while (vl > w->from && vl[-1] == ' ')
+            --vl;
+        *vl = 0;
+    }
+    extractLessGreater(w->reply);
+// get rid of (name) comment
+    vl = strchr(w->reply, '(');
+    vr = strchr(w->reply, ')');
+    if (vl && vr && vl < vr) {
+        while (vl > w->reply && vl[-1] == ' ') --vl;
+        *vl = 0;
+    }
+// no @ means it's not an email address
+    if (!strchr(w->reply, '@'))
+        w->reply[0] = 0;
+    if (stringEqual(w->reply, w->from))
+        w->from[0] = 0;
+    extractLessGreater(w->to);
+    extractLessGreater(w->mid);
+    extractLessGreater(w->ref);
 
-	cutDuplicateEmails(w->tolist, w->cclist, w->reply);
-	if (debugLevel >= 5) {
-		puts("mail header analyzed");
-		printf("subject: %s\n", w->subject);
-		printf("from: %s\n", w->from);
-		printf("date: %s\n", w->date);
-		printf("reply: %s\n", w->reply);
-		printf("to: %s\n", w->to);
-		printf("tolist: %s\n", w->tolist);
-		printf("cclist: %s\n", w->cclist);
-		printf("reference: %s\n", w->ref);
-		printf("message: %s\n", w->mid);
-		printf("boundary: %d|%s\n", w->boundlen, w->boundary);
-		printf("filename: %s\n", w->cfn);
-		printf("length %d\n", (int)(w->end - w->start));
-		printf("content %d/%d/%d\n", w->ct, w->ce, w->dispat);
-	}
+    cutDuplicateEmails(w->tolist, w->cclist, w->reply);
+    if (debugLevel >= 5) {
+        puts("mail header analyzed");
+        printf("subject: %s\n", w->subject);
+        printf("from: %s\n", w->from);
+        printf("date: %s\n", w->date);
+        printf("reply: %s\n", w->reply);
+        printf("to: %s\n", w->to);
+        printf("tolist: %s\n", w->tolist);
+        printf("cclist: %s\n", w->cclist);
+        printf("reference: %s\n", w->ref);
+        printf("message: %s\n", w->mid);
+        printf("boundary: %d|%s\n", w->boundlen, w->boundary);
+        printf("filename: %s\n", w->cfn);
+        printf("length %d\n", (int)(w->end - w->start));
+        printf("content %d/%d/%d\n", w->ct, w->ce, w->dispat);
+    }
 
 // look for line of equals separating successive emails in the same file.
 // Yeah, a false positive is possible here.
 // Fortunately, most emails, even those generated by edbrowse, are multipart,
 // and won't fall into this code.
-	if(top && w->ct < CT_MULTI) {
-		t = strstr(w->start, "\n======================================================================\n");
-		if(t && t < w->end) w->end = t + 1;
-	}
+    if(top && w->ct < CT_MULTI) {
+        t = strstr(w->start, "\n======================================================================\n");
+        if(t && t < w->end) w->end = t + 1;
+    }
 
-	if (w->ce == CE_QP)
-		unpackQP(w);
-	if (w->ce == CE_64) {
-		w->error64 = base64Decode(w->start, &w->end);
-		if (w->error64 != GOOD_BASE64_DECODE)
-			mail64Error(w->error64);
-	}
-	if(w->ct < CT_MULTI &&
-	(w->dispat || w->ct == CT_OTHER || w->ct == CT_APPLIC)) {
-		w->doAttach = true, ++nattach;
-		if(*(q = w->cfn)) { // name present
-			if (stringEqual(q, "winmail.dat")) {
-				w->atimage = true, ++nimages;
-			} else if ((q = strrchr(q, '.'))) {
-				static const char *const imagelist[] = {
-					"gif", "jpg", "tif", "bmp", "asc",
-					"png", "jpeg", 0
-				};
+    if (w->ce == CE_QP)
+        unpackQP(w);
+    if (w->ce == CE_64) {
+        w->error64 = base64Decode(w->start, &w->end);
+        if (w->error64 != GOOD_BASE64_DECODE)
+            mail64Error(w->error64);
+    }
+    if(w->ct < CT_MULTI &&
+    (w->dispat || w->ct == CT_OTHER || w->ct == CT_APPLIC)) {
+        w->doAttach = true, ++nattach;
+        if(*(q = w->cfn)) { // name present
+            if (stringEqual(q, "winmail.dat")) {
+                w->atimage = true, ++nimages;
+            } else if ((q = strrchr(q, '.'))) {
+                static const char *const imagelist[] = {
+                  "gif", "jpg", "tif", "bmp", "asc",
+                  "png", "jpeg", 0
+                };
 // the asc isn't an image, it's a signature card.
 // Similarly for the winmail.dat
-				if (stringInListCI(imagelist, q + 1) >= 0)
-					w->atimage = true, ++nimages;
-			}
-			if (!w->atimage && nattach == nimages + 1)
-				firstAttach = w->cfn;
-		}
-		debugPrint(5, "attach %d%s", nattach, (w->atimage ? "i" : ""));
-		return w;
-	}
+                if (stringInListCI(imagelist, q + 1) >= 0)
+                    w->atimage = true, ++nimages;
+            }
+            if (!w->atimage && nattach == nimages + 1)
+                firstAttach = w->cfn;
+        }
+        debugPrint(5, "attach %d%s", nattach, (w->atimage ? "i" : ""));
+        return w;
+    }
 
 // loop over the mime components
-	if (w->ct >= CT_MULTI) {
-		char *lastbound = 0;
-		bool endmode = false;
-		struct MHINFO *child;
+    if (w->ct >= CT_MULTI) {
+        char *lastbound = 0;
+        bool endmode = false;
+        struct MHINFO *child;
 // We really need the -1 here, because sometimes the boundary will
 // be the very first thing in the message body.
-		pretext = s = w->start - 1;
-		while (!endmode && (t = strstr(s, "\n--")) && t < end) {
-			if (memcmp(t + 3, w->boundary, w->boundlen)) {
-				s = t + 3;
-				continue;
-			}
-			q = t + 3 + w->boundlen;
-			while (*q == '-')
-				endmode = true, ++q;
-			if (*q == '\n')
-				++q;
-			debugPrint(5, "boundary found at offset %d",
-				   t - w->start);
-			if (!lastbound) {
-				while(pretext < t && isspace(*pretext)) ++pretext;
-				if(pretext < t) {
-					w->pretext = pullString1(pretext, t);
-					debugPrint(5, "pretext length %d", t - pretext);
-					debugPrint(6, "%s", w->pretext);
+        pretext = s = w->start - 1;
+        while (!endmode && (t = strstr(s, "\n--")) && t < end) {
+            if (memcmp(t + 3, w->boundary, w->boundlen)) {
+                s = t + 3;
+                continue;
+            }
+            q = t + 3 + w->boundlen;
+            while (*q == '-')
+                endmode = true, ++q;
+            if (*q == '\n') ++q;
+            debugPrint(5, "boundary found at offset %d", t - w->start);
+            if (!lastbound) {
+                while(pretext < t && isspace(*pretext)) ++pretext;
+                if(pretext < t) {
+                    w->pretext = pullString1(pretext, t);
+                    debugPrint(5, "pretext length %d", t - pretext);
+                    debugPrint(6, "%s", w->pretext);
 // 99% of the time it's just a MIME format message, which means nothing.
 // Including the mail that edbrowse sends out - see sendmail.c.
-					if(strlen(w->pretext) < 150 &&
-					strstr(w->pretext, "MIME")) {
-						debugPrint(5, "pretext deleted");
-						nzFree0(w->pretext);
-					}
-				}
-			} else {
-				child = headerGlean(lastbound, t, false);
-				addToListBack(&w->components, child);
-			}
-			s = lastbound = q;
-		}
-		if(!endmode) {
+                    if(strlen(w->pretext) < 150 &&
+                    strstr(w->pretext, "MIME")) {
+                        debugPrint(5, "pretext deleted");
+                        nzFree0(w->pretext);
+                    }
+                }
+            } else {
+                child = headerGlean(lastbound, t, false);
+                addToListBack(&w->components, child);
+            }
+            s = lastbound = q;
+        }
+        if(!endmode) {
 // Oops, final boundary was not found
-			int l;
-			i_printf(MSG_PartBoundary);
-			if(!ismc || debugLevel >= 3) {
-				printf("boundary=");
-				for(l = 0; l < w->boundlen; ++l)
-					printf("%c", w->boundary[l]);
-				printf("\n");
-			}
-			if (lastbound) {
-				child = headerGlean(lastbound, w->end, false);
-				addToListBack(&w->components, child);
-			}
-		}
-		w->start = w->end = 0;
-		return w;
-	}
+            i_printf(MSG_PartBoundary);
+            if(!ismc || debugLevel >= 3)
+                printf("boundary=%s\n", w->boundary);
+            if (lastbound) {
+                child = headerGlean(lastbound, w->end, false);
+                addToListBack(&w->components, child);
+            }
+        }
+        w->start = w->end = 0;
+        return w;
+    }
 
-#if 0
-	// Scan through, we might have a mail message included inline
-// Trying to pull mime components out of my ass? What was I thinking?
-	vl = 0;			/* first mail header keyword line */
-	for (s = start; s < end; s = t + 1) {
-		char first = *s;
-		t = strchr(s, '\n');
-		if (!t)
-			t = end - 1;	/* should never happen */
-		if (t == s) {	/* empty line */
-			if (!vl)
-				continue;
-/* Do we have enough for a mail header? */
-			if (k >= 4 && k * 2 >= j) {
-				struct MHINFO *child = headerGlean(vl, end, false);
-				addToListBack(&w->components, child);
-				w->end = end = vl;
-				goto textonly;
-			}	/* found mail message inside */
-			vl = 0;
-		}		/* empty line */
-		if (first == ' ' || first == '\t')
-			continue;	/* indented */
-		for (q = s; isalnumByte(*q) || *q == '_' || *q == '-'; ++q) ;
-		if (q == s || *q != ':') {
-			vl = 0;
-			continue;
-		}
-/* looks like header: stuff */
-		if (!vl) {
-			vl = s;
-			j = k = 0;
-		}
-		++j;
-		for (n = 0; mhwords[n]; ++n)
-			if (memEqualCI(mhwords[n], s, q - s))
-				break;
-		if (mhwords[n])
-			++k;
-	}			/* loop over lines */
-
-/* Header could be at the very end */
-	if (vl && k >= 4 && k * 2 >= j) {
-		struct MHINFO *child = headerGlean(vl, end, false);
-		addToListBack(&w->components, child);
-		w->end = end = vl;
-	}
-
-textonly:
-#endif
-/* Any additional processing of the text, from start to end, can go here. */
-/* Remove leading blank lines or lines with useless words */
-	for (s = start; s < end; s = t + 1) {
-		t = strchr(s, '\n');
-		if (!t || t > end)
-			t = end;
-		vl = s, vr = t;
-		if (vr - vl >= 4 && memEqualCI(vr - 4, "<br>", 4))
-			vr -= 4;
-		while (vl < vr) {
-			if (isalnumByte(*vl))
-				break;
-			++vl;
-		}
-		while (vl < vr) {
-			if (isalnumByte(vr[-1]))
-				break;
-			--vr;
-		}
-		if (vl == vr)
-			continue;	/* empty */
-		if (memEqualCI(vl, "forwarded message", vr - vl))
-			continue;
-		if (memEqualCI(vl, "original message", vr - vl))
-			continue;
-		break;		// something real
-	}
+// Any additional processing of the text, from start to end, can go here.
+// Remove leading blank lines or lines with useless words
+    for (s = start; s < end; s = t + 1) {
+        t = strchr(s, '\n');
+        if (!t || t > end) t = end;
+        vl = s, vr = t;
+        if (vr - vl >= 4 && memEqualCI(vr - 4, "<br>", 4)) vr -= 4;
+        while (vl < vr) {
+            if (isalnumByte(*vl)) break;
+            ++vl;
+        }
+        while (vl < vr) {
+            if (isalnumByte(vr[-1])) break;
+            --vr;
+        }
+        if (vl == vr) continue; // empty
+        if (memEqualCI(vl, "forwarded message", vr - vl)) continue;
+        if (memEqualCI(vl, "original message", vr - vl)) continue;
+        break; // something real
+    }
 // s could be end + 1
-	if(s > w->end) s = w->end;
-	w->start = start = s;
+    if(s > w->end) s = w->end;
+    w->start = start = s;
 
-	return w;
+    return w;
 }
 
-// GEnerate all the header lines: subject, from, reply...
+// Generate all the header lines: subject, from, reply...
 // This string is allocated.
 static char *headerShow(struct MHINFO *w, bool top)
 {
@@ -3697,7 +3610,7 @@ char *emailParse(char *buf, bool plain)
 	if (mailShowsHtml)
 		stringAndString(&fm, &fm_l, "<html>\n");
 	formatMail(w, true);
-/* Remember, we always need a nonzero buffer */
+// Remember, we always need a nonzero buffer
 	if (!fm_l || fm[fm_l - 1] != '\n')
 		stringAndChar(&fm, &fm_l, '\n');
 	int n = 0;
