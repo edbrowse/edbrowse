@@ -1,24 +1,62 @@
-<!doctype html>
-<html lang="en">
-<head>
-<title>Details test</title>
-</head>
+<head></head>
 <body>
-<p>This is a test.</p>
+<h1>details and summary</h1>
 <details>
-<summary>Command output</summary>
-<pre>               total        used        free      shared  buff/cache   available
-Mem:        61611112    14425648     3365848      173972    44683916    47185464
-Swap:              0           0           0</pre>
+<summary>
+<h2>Cities</h2>
+</summary>
+<details>
+<summary>
+<h3>United Kingdom</h3>
+</summary>
+<details>
+<summary>
+<h4>England</h4>
+</summary>
+<ul>
+<li>Bath</li>
+<li>Birmingham</li>
+<li>Bradford</li>
+</ul>
+</details>
+<details>
+<summary>
+<h4>Northern Ireland</h4>
+</summary>
+<ul>
+<li>Armagh</li>
+<li>Belfast</li>
+<li>Derry</li>
+</ul>
 </details>
 <details open>
-<summary>Another test</summary>
-<p>This is a test.
-<del>a</del>  <del>b</del>
-<em> <b> <em> <i> word </i> </em></b>  </em>
-</p>
+<summary>
+<h4>Scotland</h4>
+</summary>
+<ul>
+<li>Aberdeen</li>
+<li>Dundee</li>
+<li>Dunfermline</li>
+</ul>
+</details>
+</details>
+<details>
+<summary>
+<h3>British crown dependencies</h3>
+</summary>
+<details>
+<summary>
+<h4>Isle of Man</h4>
+</summary>
+<ul>
+<li>Douglas</li>
+</ul>
+</details>
+</details>
 </details>
 <script>
+// so we canuse javascript to fiddle with the details.
+// If this script wasn't here, there would be no javascript.
 t = document.body.querySelectorAll("details")
 </script>
 </body>
