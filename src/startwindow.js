@@ -2602,6 +2602,7 @@ all those classes will exist. */
         case "label": c = new HTMLLabelElement; break;
         case "hr": c = new HTMLHRElement; break;
         case "blockquote": case "q": c = new HTMLQuoteElement; break;
+        case "details": c = new HTMLDetailsElement; break;
         case "title":
             // in isolation, I have no idea if this is an html title or an svg title.
             // we just have to guess.
