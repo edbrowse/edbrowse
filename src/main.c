@@ -581,7 +581,12 @@ create in the old location to avoid surprises */
     for (; argc && argv[0][0] == '-'; ++argv, --argc) {
         char *s = *argv;
         ++s;
-
+        if (s[0] == '-' && !s[1]) {
+// POSIX option terminator
+            --argc;
+            ++argv;
+            break;
+        }
         if (stringEqual(s, "v")) {
             printf("edbrowse %s\n",version);
             const int cv = LIBCURL_VERSION_NUM;
