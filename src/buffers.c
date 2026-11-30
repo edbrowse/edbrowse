@@ -134,7 +134,8 @@ addchar:
         u = s + 1;
         d = *u;
         if (!isdigitByte(d)) goto addchar;
-        field = strtagno((char*)u, (char **)&u);
+        field = strtol((char*)u, (char **)&u, 10);
+        if(field < 0 || field >= w->numTags) field = 0;
         d = *u;
         if (d == '*') {
             s = u + 1;
@@ -2536,130 +2537,124 @@ endline:
 
 static int readContext0(int entry, int cx, const Window *w, int readLine1, int readLine2)
 {
-	if(!w) w = sessionList[cx].lw;
-	int i, fardol = w->dol, lines;
-	struct lineMap *t;
-	bool at_the_end = cw->dol == entry;
-	fileSize = 0;
-	if (!fardol)
-		return 0;
-	if(at_the_end)
-		cw->nlMode = false;
-	if(readLine1 < 0)
-		readLine1 = 1, readLine2 = fardol;
-	lines = readLine2 + 1 - readLine1;
-	newpiece = t = allocZeroMem(lines * LMSIZE);
-	for (i = readLine1; i <= readLine2; ++i, ++t) {
-		pst p = fetchLineWindow(i, (w->dirMode ? -1 : 1), w);
-		int len = pstLength(p);
-		if (w->dirMode) {
-			char *suf = dirSuffixWindow(i, w);
-			char *q;
-			if (w->r_map) {
-				char *extra = (char *)w->r_map[i].text;
-				int elen = strlen(extra);
-				q = allocMem(len + 4 + elen);
-				memcpy(q, p, len);
-				--len;
-				strcpy(q + len, suf);
-				if (elen) {
-					strcat(q, " ");
-					strcat(q, extra);
-				}
-				strcat(q, "\n");
-			} else {
-				q = allocMem(len + 3);
-				memcpy(q, p, len);
-				--len;
-				strcat(suf, "\n");
-				strcpy(q + len, suf);
-			}
-			len = strlen(q);
-			p = (pst) q;
-		}
-		t->text = p;
-		fileSize += len;
-	}			// loop over lines in the other context
-	if (w->nlMode && readLine2 == w->dol) {
-		--fileSize;
-		if (at_the_end)
-			cw->nlMode = true;
-	}
-	if (binaryDetect & !cw->binMode && w->binMode) {
-		cw->binMode = true;
-		if(debugLevel)
-			i_puts(MSG_BinaryData);
-	}
-	return lines;
+    if(!w) w = sessionList[cx].lw;
+    int fardol = w->dol, lines;
+    struct lineMap *t;
+    bool at_the_end = cw->dol == entry;
+    fileSize = 0;
+    if (!fardol) return 0;
+    if(at_the_end) cw->nlMode = false;
+    if(readLine1 < 0) readLine1 = 1, readLine2 = fardol;
+    lines = readLine2 + 1 - readLine1;
+    newpiece = t = allocZeroMem(lines * LMSIZE);
+    for (int i = readLine1; i <= readLine2; ++i, ++t) {
+        pst p = fetchLineWindow(i, (w->dirMode ? -1 : 1), w);
+        int len = pstLength(p);
+        if (w->dirMode) {
+            char *suf = dirSuffixWindow(i, w);
+            char *q;
+            if (w->r_map) {
+                char *extra = (char *)w->r_map[i].text;
+                int elen = strlen(extra);
+                q = allocMem(len + 4 + elen);
+                memcpy(q, p, len);
+                --len;
+                strcpy(q + len, suf);
+                if (elen) {
+                    strcat(q, " ");
+                    strcat(q, extra);
+                }
+                strcat(q, "\n");
+            } else {
+                q = allocMem(len + 3);
+                memcpy(q, p, len);
+                --len;
+                strcat(suf, "\n");
+                strcpy(q + len, suf);
+            }
+            len = strlen(q);
+            p = (pst) q;
+        }
+        t->text = p;
+        fileSize += len;
+    } // end loop over lines in the other context
+    if (w->nlMode && readLine2 == w->dol) {
+        --fileSize;
+        if (at_the_end) cw->nlMode = true;
+    }
+    if (binaryDetect & !cw->binMode && w->binMode) {
+        cw->binMode = true;
+        if(debugLevel) i_puts(MSG_BinaryData);
+    }
+    return lines;
 }
 
 static bool readContext(int cx, const Window *w, int readLine1, int readLine2)
 {
-	int lines;
-	if(!w) {
-		if (!cxCompare(cx) || !cxActive(cx, true))
-			return false;
-		w = sessionList[cx].lw;
-	}
-	lines = readContext0(endRange, cx, w, readLine1, readLine2);
-	if(lines)
-		addToMap(lines, endRange);
-	return true;
+    int lines;
+    if(!w) {
+        if (!cxCompare(cx) || !cxActive(cx, true))
+            return false;
+        w = sessionList[cx].lw;
+    }
+    lines = readContext0(endRange, cx, w, readLine1, readLine2);
+    if(lines) addToMap(lines, endRange);
+    return true;
 }
 
 static void readContextG(int cx, const Window *w, int readLine1, int readLine2)
 {
-	if(!w) w = sessionList[cx].lw; else cx = context;
-	int i, j;
-	int *label;
-	struct lineMap *t, *newmap;
-	int g_count, g_last;
-	int fardol = w->dol, lines;
+    if(!w) w = sessionList[cx].lw; else cx = context;
+    int i, j;
+    int *label;
+    struct lineMap *t, *newmap;
+    int g_count, g_last;
+    int fardol = w->dol, lines;
 
-	debugPrint(3, "mass read  %d %d %d %d", cx, readLine1, readLine2, fardol);
+    debugPrint(3, "mass read  %d %d %d %d", cx, readLine1, readLine2, fardol);
 
-	g_count = g_last = 0;
-	 t = cw->map + 1;
-	for(i = 1; i <= cw->dol; ++i, ++t)
-		if(gflag[i]) ++g_count, g_last = i;
+    g_count = g_last = 0;
+     t = cw->map + 1;
+    for(i = 1; i <= cw->dol; ++i, ++t)
+        if(gflag[i]) ++g_count, g_last = i;
 
 // reading from an empty buffer changes nothing
-	if(!fardol) {
-		cw->dot = g_last;
-		fileSize = 0;
-		return;
-	}
+    if(!fardol) {
+        cw->dot = g_last;
+        fileSize = 0;
+        return;
+    }
 
-	if(readLine1 < 0)
-		readLine1 = 1, readLine2 = fardol;
-	lines = readLine2 + 1 - readLine1;
+    if(readLine1 < 0)
+        readLine1 = 1, readLine2 = fardol;
+    lines = readLine2 + 1 - readLine1;
 
-	newmap = allocMem(LMSIZE * (cw->dol + 2 + lines * g_count));
-	 t = cw->map;
-	*newmap = *t++;
-	for(i = j = 1; i <= cw->dol; ++i, ++t) {
-		newmap[j] = *t;
-		if(i > j) {
-			label = NULL;
-			while ((label = nextLabel(label)))
-				if(*label == i)
-					*label = j;
-		}
-		if(gflag[i]) { // read
-			undoPush();
-			readContext0(i, cx, w, readLine1, readLine2);
-			memcpy(newmap + j + 1, newpiece, LMSIZE*lines);
-			free(newpiece), newpiece = 0;
-			j += lines;
-			cw->dot = j;
-		}
-		++j;
-	}
+    newmap = allocMem(LMSIZE * (cw->dol + 2 + lines * g_count));
+     t = cw->map;
+    *newmap = *t++;
+    for(i = j = 1; i <= cw->dol; ++i, ++t) {
+        newmap[j] = *t;
+        if(i > j) {
+            label = NULL;
+            while ((label = nextLabel(label)))
+                if(*label == i)
+                    *label = j;
+        }
+        if(gflag[i]) { // read
+            undoPush();
+            readContext0(i, cx, w, readLine1, readLine2);
+            memcpy(newmap + j + 1, newpiece, LMSIZE*lines);
+            free(newpiece), newpiece = 0;
+            j += lines;
+            cw->dot = j;
+        }
+        ++j;
+    }
 
 // map of lines has to null terminate
-	newmap[j] = *t;
-	free(cw->map), cw->map = newmap;
-	cw->dol = j - 1;
+    newmap[j] = *t;
+    free(cw->map), cw->map = newmap;
+    cw->dol = j - 1;
 }
 
 static bool writeContext(int cx, Window *w, int writeLine)
