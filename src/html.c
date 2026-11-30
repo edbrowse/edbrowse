@@ -6055,11 +6055,13 @@ unparen:
         a = 0;
         for(ltag = t->firstchild; ltag; ltag = ltag->sibling)
             if(ltag->action == TAG_SUMMARY) break;
-        if(ltag &&
-        (ltag = ltag->firstchild) &&
-        ltag->action == TAG_TEXT)
-            a = ltag->textval;
-        if(a) stringAndString(&ns, &ns_l, a);
+        if(ltag) {
+// borrow some of the td text under code
+            td_text = initString(&td_text_l);
+            td_textUnder(ltag);
+            stringAndString(&ns, &ns_l, td_text);
+            nzFree0(td_text);
+        }
         ns_ic();
         stringAndString(&ns, &ns_l, "0}\r");
         deltag = t;
