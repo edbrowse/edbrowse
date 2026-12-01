@@ -1,6 +1,7 @@
 <head></head>
 <body>
 <h1>details and summary</h1>
+
 <details>
 <summary>
 <h2>Cities</h2>
@@ -55,9 +56,41 @@
 </details>
 </details>
 </details>
+
 <script>
-t = document.body.querySelectorAll("details")
-// preopne Isle of Man
+t = document.body.querySelectorAll("details");
+// preopen Isle of Man
 t[6].open = true;
 </script>
+
+<details>
+<summary>
+<h2> Cities and vowels</h2>
+</summary>
+<table>
+<caption>
+Vowel frequencies for each city
+<details>
+<summary>Source</summary>
+<p>AWK program to generate the data from a list of cities</p>
+<p>
+<code>BEGIN { OFS = "\t" } { print $0, gsub(/[Aa]/, ""), gsub(/[Ee]/, ""), gsub(/[Ii]/, ""), gsub(/[Oo]/, ""), gsub(/[Uu]/, "") }</code>
+</p>
+</details>
+</caption>
+<thead>
+<tr><th>Country</th><th>City</th><th>A</th><th>E</th><th>I</th><th>O</th><th>U</th></tr>
+</thead>
+<tbody>
+<tr><th rowspan="6">England</th><th>Bath</th><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><th>Birmingham</th><td>1</td><td>0</td><td>2</td><td>0</td><td>0</td></tr>
+<tr><th>Bradford</th><td>1</td><td>0</td><td>0</td><td>1</td><td>0</td></tr>
+<tr><th>Brighton and Hove</th><td>1</td><td>1</td><td>1</td><td>2</td><td>0</td></tr>
+<tr><th>Bristol</th><td>0</td><td>0</td><td>1</td><td>1</td><td>0</td></tr>
+<tr><th>Cambridge</th><td>1</td><td>1</td><td>1</td><td>0</td><td>0</td></tr>
+<tr><th rowspan="2">Northern Ireland</th><th>Armagh</th><td>2</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><th>Belfast</th><td>1</td><td>1</td><td>0</td><td>0</td><td>0</td></tr>
+</table>
+</details>
+
 </body>
