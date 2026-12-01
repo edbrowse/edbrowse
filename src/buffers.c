@@ -2659,109 +2659,106 @@ static void readContextG(int cx, const Window *w, int readLine1, int readLine2)
 
 static bool writeContext(int cx, Window *w, int writeLine)
 {
-	Window *save_cw;
-	int i, len;
-	struct lineMap *t;
-	pst p;
-	int fardol = endRange - startRange + 1;
-	bool at_the_end, lost_nl;
+    Window *save_cw;
+    int i, len;
+    struct lineMap *t;
+    pst p;
+    int fardol = endRange - startRange + 1;
+    bool at_the_end, lost_nl;
 
 // You might be writing into a textarea, which is an input field on the
 // current page. We need to sync this change with javascript.
-	jClearSync();
+    jClearSync();
 
-	if(writeLine < 0) {
-		if (!cxCompare(cx))
-			return false;
-		if (cxActive(cx, false) && !cxQuit(cx, 2))
-			return false;
-		cxInit(cx);
-		w = sessionList[cx].lw;
-	}
-	at_the_end = (writeLine < 0 || writeLine == w->dol);
-	lost_nl = (cw->nlMode && endRange == cw->dol);
-	fileSize = 0;
+    if(writeLine < 0) {
+        if (!cxCompare(cx)) return false;
+        if (cxActive(cx, false) && !cxQuit(cx, 2)) return false;
+        cxInit(cx);
+        w = sessionList[cx].lw;
+    }
+    at_the_end = (writeLine < 0 || writeLine == w->dol);
+    lost_nl = (cw->nlMode && endRange == cw->dol);
+    fileSize = 0;
 
-	if (!startRange) {
+    if (!startRange) {
 // just blowing away the buffer with emptiness.
 // This can't happen through the at syntax.
 // dot and dol should already be 0, but ok.
-		w->dot = w->dol = 0;
-		return true;
-	}
+        w->dot = w->dol = 0;
+        return true;
+    }
 
-	newpiece = t = allocZeroMem(fardol * LMSIZE);
-	for (i = startRange; i <= endRange; ++i, ++t) {
-		p = fetchLine(i, (cw->dirMode ? -1 : 1));
-		len = pstLength(p);
-		if (cw->dirMode) {
-			char *q;
-			char *suf = dirSuffix(i);
-			if (cw->r_map) {
-				char *extra = (char *)cw->r_map[i].text;
-				int elen = strlen(extra);
-				q = allocMem(len + 4 + elen);
-				memcpy(q, p, len);
-				--len;
-				strcpy(q + len, suf);
-				if (elen) {
-					strcat(q, " ");
-					strcat(q, extra);
-				}
-				strcat(q, "\n");
-			} else {
-				q = allocMem(len + 3);
-				memcpy(q, p, len);
-				--len;
-				strcat(suf, "\n");
-				strcpy(q + len, suf);
-			}
-			len = strlen(q);
-			p = (pst) q;
-		}
-		t->text = p;
-		fileSize += len;
-	}
+    newpiece = t = allocZeroMem(fardol * LMSIZE);
+    for (i = startRange; i <= endRange; ++i, ++t) {
+        p = fetchLine(i, (cw->dirMode ? -1 : 1));
+        len = pstLength(p);
+        if (cw->dirMode) {
+            char *q;
+            char *suf = dirSuffix(i);
+            if (cw->r_map) {
+                char *extra = (char *)cw->r_map[i].text;
+                int elen = strlen(extra);
+                q = allocMem(len + 4 + elen);
+                memcpy(q, p, len);
+                --len;
+                strcpy(q + len, suf);
+                if (elen) {
+                    strcat(q, " ");
+                    strcat(q, extra);
+                }
+                strcat(q, "\n");
+            } else {
+                q = allocMem(len + 3);
+                memcpy(q, p, len);
+                --len;
+                strcat(suf, "\n");
+                strcpy(q + len, suf);
+            }
+            len = strlen(q);
+            p = (pst) q;
+        }
+        t->text = p;
+        fileSize += len;
+    }
 
-	fileSize -= lost_nl;
+    fileSize -= lost_nl;
 
-	save_cw = cw, cw = w;
+    save_cw = cw, cw = w;
 // pretend like browsing, so addToMap doesn't mess with the undo machinery
-	cw->browseMode = true;
-	addToMap(fardol, (writeLine >= 0 ? writeLine : 0));
-	if(writeLine < 0)
-		cw->binMode = save_cw->binMode;
-	if(!cw->quitMode) cw->changeMode = true;
-	if(at_the_end)
-		cw->nlMode = lost_nl;
-	cw->browseMode = false;
-	cw = save_cw;
+    cw->browseMode = true;
+    addToMap(fardol, (writeLine >= 0 ? writeLine : 0));
+    if(writeLine < 0)
+        cw->binMode = save_cw->binMode;
+    if(!cw->quitMode) cw->changeMode = true;
+    if(at_the_end) cw->nlMode = lost_nl;
+    cw->browseMode = false;
+    cw = save_cw;
 
-	return true;
+    return true;
 }
 
 void addToFilename(const char *s)
 {
-	if(!cf->fileName) return;
-	int j = strlen(cf->fileName) + strlen(s);
-	cf->fileName = reallocMem(cf->fileName, j + 1);
-	strcat(cf->fileName, s);
-	if(s[1] != 'b') cf->render5 = true;
+    if(!cf->fileName) return;
+    int j = strlen(cf->fileName) + strlen(s);
+    cf->fileName = reallocMem(cf->fileName, j + 1);
+    strcat(cf->fileName, s);
+    if(s[1] != 'b') cf->render5 = true;
 }
 
 void debrowseFilename(char *s, bool strip2)
 {
-	char *t;
-	if (!s) return;
+    char *t;
+    if (!s) return;
 // note that browseMode may not be set, because we have a new empty buffer
 // and are fetching a new web page.
-	t = strrchr(s, '.');
-	if (t && stringEqual(t, ".browse")) *t = 0;
-	if(cw->f0.render4 || (cf->render5 && strip2)) {
-		t = strrchr(s, '.');
-		if (t && (stringEqual(t, ".html") || stringEqual(t, ".txt")))
-			*t = 0;
-	}
+    t = strrchr(s, '.');
+    if (t && stringEqual(t, ".browse")) *t = 0;
+    if(cw->f0.render4 || (cf->render5 && strip2)) {
+        t = strrchr(s, '.');
+        if (t && (stringEqual(t, ".html") || stringEqual(t, ".txt")))
+            *t = 0;
+    }
 }
 
 // Set various environment variables before a shell command
