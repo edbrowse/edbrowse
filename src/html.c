@@ -197,7 +197,7 @@ static bool inputDisabled(const Tag *t);
 static bool inputHidden(const Tag *t);
 static bool inputReadonly(const Tag *t);
 static const char *get_general_property_string(const Tag *t, const char *name);
-static const char *get_tagName(const Tag *t) { return get_general_property_string(t, "name"); }
+const char *get_tagName(const Tag *t) { return get_general_property_string(t, "name"); }
 static const char *get_tagId(const Tag *t) { return get_general_property_string(t, "id"); }
 static const char *get_labelText(const Tag *t);
 
@@ -2285,15 +2285,14 @@ bool infReplace(int tagno, char *newtext, bool notify)
         }
     }
 
-    const char *myname = attribVal(t, "name"), *yourname;
-    if(myname && !*myname) myname = 0;
+    const char *myname = get_tagName(t);
     if (itype == INP_RADIO && form && myname && *newtext == '+') {
         // clear the other radio button
         Tag *v, **w;
         gatherInputs(form);
         for(w = inpArray; (v = *w); ++w) {
             if (v->itype != INP_RADIO) continue;
-            yourname = attribVal(v, "name");
+            const char *yourname = get_tagName(v);
             if (!stringEqual(yourname, myname)) continue;
             if (fieldIsChecked(v->seqno) == true)
                 updateFieldInBuffer(v->seqno, "-", false, true);
@@ -5994,7 +5993,7 @@ unparen:
         if (action == TAG_AREA)
             a = imageAlt(t);
         if (!a) {
-            if((a = attribVal(t, "name"))) {
+            if((a = get_tagName(t))) {
                 skipWhite2(&a);
                 if(*a == '{') {
                     const char *b = a + 1;
@@ -6087,7 +6086,7 @@ unparen:
         if (!retainTag || !currentA->href || currentA->textin)
             break;
         a = imageAlt(t);
-        if (!a) a = altText(attribVal(t, "name"));
+        if (!a) a = altText(get_tagName(t));
         if (!a) a = altText(currentA->href);
         if (!a) a = altText(t->href);
         if (!a) a = "image";
