@@ -118,13 +118,9 @@ function intervalToggle() {
 
 document.getElementById("realtime").addEventListener("click", intervalToggle);
 </script>
-<!-- if I have an onload function, that forces the frame to expand,
-and I don't want it to expand every time, so I call it zonload.
-Take the z away if you want to test the onload feature. -->
-
 <iframe src=http://www.edbrowse.org/jsfrm.html
 id=butterfly name=butterfly
-zonload="alert('expanding the frame dude')">
+onload="alert('expanding the frame dude')">
 you shouldn't see this stuff
 </iframe>
 <A onclick="alert('first node ' + frames[0].document.body.firstChild.nodeName)">first node</a>
