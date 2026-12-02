@@ -1580,11 +1580,24 @@ We set up for HR.onsubmit, for example; other browsers might not. */
                     value: v, writable: true, configurable: true});
             } else delete this[name2];
         }
-        /* If this is called while parsing html, to build the tree,
-        observers are not invoked. The tag is built in its entirety,
-    with its attributes, then attached to the tree.
-        so we only need see the attachment. On the other hand, if a
-        running script calls setAttribute, then we want to observe the change. */
+        if(this.nodeName == "DETAILS" && name == "open") {
+// This is like a radio button; it closes the others.
+            const n = this.name;
+            if(n) {
+                const w = isRooted(this);
+                if(w && w.document) {
+                    const list = gebtn(w.document, "details", true, false);
+                    for(const t of list) {
+                        if(t.name == n && t != this) t.open = false;
+                    }
+                }
+            }
+        }
+/* If this is called while parsing html, to build the tree,
+observers are not invoked. The tag is built in its entirety,
+with its attributes, then attached to the tree.
+so we only need see the attachment. On the other hand, if a
+running script calls setAttribute, then we want to observe the change. */
         if(!eb$push$attributes)
             mutFixup(this, 1, name, old);
     }
