@@ -9,7 +9,7 @@ msg = "ok";
 q0 = i[0];
 if(typeof q0.src != "string") msg += `|bad src type ${typeof q0.src}`
 if(q0.src != "http://this.that.com/something.png") msg += `|bad src ${q0.src}`;
-if(q0.protocol) msg += "|unexpected protocol compnent";
+if(q0.protocol) msg += "|unexpected protocol component";
 // I wanted to test spilldown resolve, but it's hard to do that when run as a local file
 if(i.q0 != q0) msg += "|id access mismatch";
 qi = document.createElement("img");

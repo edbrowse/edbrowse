@@ -2165,6 +2165,13 @@ class HTMLElement extends Element
         const tp = this.prototype;
         tp.nodeType = 1;
         tp.ariaHidden = false;
+        this.nameSpillNodes = {
+          INPUT:true, BUTTON:true, SELECT:true,
+          FORM:true, IFRAME:true, FRAME:true,
+          // is it really img or image? Are they equivalent?
+          IMAGE:true, IMG:true,
+          TEXTAREA:true, DETAILS:true, A:true
+        };
     }
 
     get nodeValue()
@@ -2193,20 +2200,7 @@ class HTMLElement extends Element
     set hidden(v) { if(v === false) this.removeAttribute("hidden"); else this.setAttribute("hidden", ""); }
 
 // name property spills up and down for input, acid test 53
-    static nameSpill(n)
-    {
-        const dc = n.dom$class;
-        return  dc == "HTMLInputElement" ||
-        dc == "HTMLButtonElement" ||
-        dc == "HTMLSelectElement" ||
-        dc == "HTMLFormElement" ||
-        dc == "HTMLImageElement" ||
-        dc == "HTMLIFrameElement" ||
-        dc == "HTMLFrameElement" ||
-        dc == "HTMLTextAreaElement" ||
-        dc == "HTMLAnchorElement";
-    }
-
+    static nameSpill(n)     { return  HTMLElement.nameSpillNodes[n.nodeName]; }
     get name()
     {
         if(!HTMLElement.nameSpill(this)) return this.name$2 ;
