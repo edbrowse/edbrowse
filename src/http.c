@@ -3100,6 +3100,17 @@ CURLcode setCurlURL(CURL * h, const char *url)
 	return curl_easy_setopt(h, CURLOPT_URL, url);
 }
 
+static void details_radio(Tag *p, const char *name, const Tag *t)
+{
+    Tag *c;
+    if(p->action == TAG_DET && !p->contracted &&
+      stringEqual(name, attribVal(p, "name")) && p != t)
+        p->contracted = true;
+    if(p->action == TAG_FRAME) return;
+    for(c = p->firstchild; c; c = c->sibling)
+        details_radio(c, name, t);
+}
+
 /*********************************************************************
 I'm putting the frame expand stuff here cause there really isn't a good place
 to put it, and it sort of goes with http access.
@@ -3237,109 +3248,124 @@ bool frameExpand(bool expand, int ln1, int ln2)
  3 Problem fetching the rul or rendering the page.  */
 int frameExpandLine(int ln, Tag *t)
 {
-	pst line;
-	int tagno;
-	const char *s, *jssrc = 0;
-	char *a;
-	Frame *save_cf, *last_f;
-	bool fromget = !ln;
-	Tag *cdt;	// contentDocument tag
+    pst line;
+    int tagno;
+    const char *s, *jssrc = 0;
+    char *a;
+    Frame *save_cf, *last_f;
+    bool fromget = !ln;
+    Tag *cdt; // contentDocument tag
 
-	if(!t) {
-		line = fetchLine(ln, -1);
-		s = stringInBufLine((char *)line, "Details ");
-		if(!s) s = stringInBufLine((char *)line, "Frame ");
-		if (!s) return 1;
-		if ((s = charInBufLine(s, InternalCodeChar)) == NULL)
-			return 2;
-		tagno = strtol(s + 1, (char **)&s, 10);
-		if (tagno < 0 || tagno >= cw->numTags || *s != '{')
-			return 2;
-		t = tagList[tagno];
-	}
+    if(!t) {
+        line = fetchLine(ln, -1);
+        s = stringInBufLine((char *)line, "Details ");
+        if(!s) s = stringInBufLine((char *)line, "Frame ");
+        if (!s) return 1;
+        if ((s = charInBufLine(s, InternalCodeChar)) == NULL)
+            return 2;
+        tagno = strtol(s + 1, (char **)&s, 10);
+        if (tagno < 0 || tagno >= cw->numTags || *s != '{')
+            return 2;
+        t = tagList[tagno];
+    }
 
-	if (t->action == TAG_DET) {
-		if(t->contracted) {
-			t->contracted = false;
-			if(t->jslink)
-				set_property_bool_t(t, "open", true);
-		}
-		return 0;
-	}
+    if (t->action == TAG_DET) {
+        if(t->contracted) {
+            t->contracted = false;
+            if(t->jslink && allowJS) {
+                set_property_bool_t(t, "open", true);
+            } else {
+// Oops, we have to perform the radio button function here in html
+                const char *name = attribVal(t, "name");
+                Tag *p = t->parent;
+                if(name && *name) {
+                    while(p) {
+                        if(p->action == TAG_BODY) {
+                            details_radio(p, name, t);
+                            break;
+                        }
+                        if(p->action == TAG_FRAME) break;
+                        p = p->parent;
+                    }
+                }
+            }
+        }
+        return 0;
+    }
 
-	if (t->action != TAG_FRAME) return 1;
+    if (t->action != TAG_FRAME) return 1;
 
 // the easy case is if it's already been expanded before, we just unhide it.
-	if (t->f1) {
+    if (t->f1) {
 // If js is accessing objects in this frame, that doesn't mean we unhide it.
-		if (!fromget)
-			t->contracted = false;
-		return 0;
-	}
+        if (!fromget)
+            t->contracted = false;
+        return 0;
+    }
 
 // maybe we tried to expand it and it failed
-	if(t->expf)
-		return 0;
-	t->expf = true;
+    if(t->expf)
+        return 0;
+    t->expf = true;
 
 // Check with js first, in case it changed.
-	if ((a = get_property_url_t(t, false)) && *a) {
-		nzFree(t->href);
-		t->href = a;
-	}
-	s = t->href;
-	if(s && !*s)
-		s = 0;
-	// we check for about:blank in the html, but frames can be
+    if ((a = get_property_url_t(t, false)) && *a) {
+        nzFree(t->href);
+        t->href = a;
+    }
+    s = t->href;
+    if(s && !*s)
+        s = 0;
+    // we check for about:blank in the html, but frames can be
 // created by js.
-	if(stringEqual(s, "about:blank")) {
-		nzFree(t->href);
-		s = t->href = 0;
-	}
+    if(stringEqual(s, "about:blank")) {
+        nzFree(t->href);
+        s = t->href = 0;
+    }
 
 // javascript in the src, what is this for?
-	if (s && !strncmp(s, "javascript:", 11)) {
-		jssrc = s;
-		s = 0;
-	}
+    if (s && !strncmp(s, "javascript:", 11)) {
+        jssrc = s;
+        s = 0;
+    }
 
-	if (!s) {
+    if (!s) {
 // No source. If this is your request then return an error.
 // But if we're dipping into the objects then it needs to expand
 // into a separate window, a separate js space, with an empty body.
-		if (!fromget && !jssrc)
-			return 2;
+        if (!fromget && !jssrc)
+            return 2;
 // After expansion we need to be able to expand it,
 // because there's something there, well maybe.
-		t->href = cloneString("#");
+        t->href = cloneString("#");
 // jssrc is the old javascript href and now we are responsible for it
-	}
+    }
 
-	save_cf = cf = t->f0;
+    save_cf = cf = t->f0;
 
 /* have to push a new frame before we read the web page */
-	for (last_f = &(cw->f0); last_f->next; last_f = last_f->next) ;
-	last_f->next = cf = allocZeroMem(sizeof(Frame));
-	cf->owner = cw;
-	cf->frametag = t;
-	cf->gsn = ++gfsn;
-	debugPrint(2, "fetch frame %s",
-		   (s ? (strncmp(s, "data:", 5) ? s : "data:") : (jssrc ? "javascript" : "empty")));
+    for (last_f = &(cw->f0); last_f->next; last_f = last_f->next) ;
+    last_f->next = cf = allocZeroMem(sizeof(Frame));
+    cf->owner = cw;
+    cf->frametag = t;
+    cf->gsn = ++gfsn;
+    debugPrint(2, "fetch frame %s",
+           (s ? (strncmp(s, "data:", 5) ? s : "data:") : (jssrc ? "javascript" : "empty")));
 
-	if (s) {
-		bool rc = false;
-		if(crossOrigin(t, s))
-			rc = readFileArgv(s, (fromget ? 2 : 1), t->custom_h);
-		if (!rc) {
+    if (s) {
+        bool rc = false;
+        if(crossOrigin(t, s))
+            rc = readFileArgv(s, (fromget ? 2 : 1), t->custom_h);
+        if (!rc) {
 /* serverData was never set, or was freed do to some other error. */
-/* We just need to pop the frame and return. */
-			fileSize = -1;	// don't print 0
-			nzFree(cf->fileName);
-			free(cf);
-			last_f->next = 0;
-			cf = save_cf;
-			return 0;
-		}
+// We just need to pop the frame and return.
+            fileSize = -1; // don't print 0
+            nzFree(cf->fileName);
+            free(cf);
+            last_f->next = 0;
+            cf = save_cf;
+            return 0;
+        }
 
        /*********************************************************************
 readFile could return success and yet serverData is null.
@@ -3349,102 +3375,102 @@ It can, if the frame is a youtube video, which is not unusual at all.
 So check for serverData null here. Once again we pop the frame.
 *********************************************************************/
 
-		if (serverData == NULL) {
-			nzFree(cf->fileName);
-			free(cf);
-			last_f->next = 0;
-			cf = save_cf;
-			fileSize = -1;
-			return 0;
-		}
-	} else {
-		serverData = cloneString("<head></head><body></body>");
-		serverDataLen = strlen(serverData);
-	}
+        if (serverData == NULL) {
+            nzFree(cf->fileName);
+            free(cf);
+            last_f->next = 0;
+            cf = save_cf;
+            fileSize = -1;
+            return 0;
+        }
+    } else {
+        serverData = cloneString("<head></head><body></body>");
+        serverDataLen = strlen(serverData);
+    }
 
-	if (changeFileName) {
-		nzFree(cf->fileName);
-		cf->fileName = changeFileName;
-		cf->uriEncoded = true;
-		changeFileName = 0;
-	} else {
-		cf->fileName = cloneString(s);
-	}
+    if (changeFileName) {
+        nzFree(cf->fileName);
+        cf->fileName = changeFileName;
+        cf->uriEncoded = true;
+        changeFileName = 0;
+    } else {
+        cf->fileName = cloneString(s);
+    }
 
 /* don't print the size of what we just fetched */
-	fileSize = -1;
+    fileSize = -1;
 
 /* If we got some data it has to be html.
  * I should check for that, something like htmlTest(),
  * but I'm too lazy to do that right now, so I'll just assume it's good.
  * Also, we have verified content-type = text/html, so that's pretty good. */
 
-	cf->hbase = cloneString(cf->fileName);
-	prepareForBrowse(serverData, serverDataLen);
-	if (javaOK(cf->fileName))
-		createJSContext(cf);
-	nzFree0(newlocation);
+    cf->hbase = cloneString(cf->fileName);
+    prepareForBrowse(serverData, serverDataLen);
+    if (javaOK(cf->fileName))
+        createJSContext(cf);
+    nzFree0(newlocation);
 
-	cdt = newTag(cf, "Document");
-	cdt->parent = t, t->firstchild = cdt;
-	cdt->attributes = allocZeroMem(sizeof(char*));
-	cdt->atvals = allocZeroMem(sizeof(char*));
-	debugPrint(3, "parse html from frame");
-	const int startpos = htmlScanner(serverData, cdt, 0);
-	nzFree0(serverData);	// don't need it any more
-	prerender(startpos);
+    cdt = newTag(cf, "Document");
+    cdt->parent = t, t->firstchild = cdt;
+    cdt->attributes = allocZeroMem(sizeof(char*));
+    cdt->atvals = allocZeroMem(sizeof(char*));
+    debugPrint(3, "parse html from frame");
+    const int startpos = htmlScanner(serverData, cdt, 0);
+    nzFree0(serverData); // don't need it any more
+    prerender(startpos);
 
 /*********************************************************************
 At this point cdt->step is 1; the html tree is built, but not decorated.
 cdt doesn't have or need an object; it's a place holder.
 *********************************************************************/
-	cdt->step = 2;
+    cdt->step = 2;
 
-	if (cf->jslink) {
-		decorate(startpos, 0);
-		set_basehref(cf->hbase);
-		if(!cf->xmlMode) {
-			loadFinishCSS();
-			run_function_bool_win(cf, "eb$qs$start");
-			if (jssrc)
-				jsRunScriptWin(jssrc, "frame.src", 1);
-			runScriptsPending(true);
-			rebuildSelectors();
-		}
-	}
-	cnzFree(jssrc);
-	cf->browseMode = true;
-	addToFilename(".browse");
-	debugPrint(3, "end parse html from frame");
+    if (cf->jslink) {
+        decorate(startpos, 0);
+        set_basehref(cf->hbase);
+        if(!cf->xmlMode) {
+            loadFinishCSS();
+            run_function_bool_win(cf, "eb$qs$start");
+            if (jssrc)
+                jsRunScriptWin(jssrc, "frame.src", 1);
+            runScriptsPending(true);
+            rebuildSelectors();
+        }
+    }
+    cnzFree(jssrc);
+    cf->browseMode = true;
+    addToFilename(".browse");
+    debugPrint(3, "end parse html from frame");
 
-	t->f1 = cf;
-	if (fromget)
-		t->contracted = true;
-	if (cf->jslink) {
-		reconnectTagObject(cdt);
-		set_property_bool_t(t, "eb$expf", true);
+    t->f1 = cf;
+    if (fromget)
+        t->contracted = true;
+    if (cf->jslink) {
+        reconnectTagObject(cdt);
+        set_property_bool_t(t, "eb$expf", true);
 // run the frame onload function if it is there.
 // I assume it should run in the higher frame.
-		if(isURL(t->href) && !isDataURI(t->href))
-			run_event_t(t, "onload");
-	}
+        if(isURL(t->href) && !isDataURI(t->href))
+            run_event_t(t, "onload");
+    }
 
 // success, frame is expanded
-	cf = save_cf;
-	return 0;
+    cf = save_cf;
+    return 0;
 }
 
 static int frameContractLine(int ln)
 {
-	Tag *t = line2frame(ln, false);
-	if (!t)
-		return 1;
-	if(!t->contracted) {
-		t->contracted = true;
-		if(t->action == TAG_DET && t->jslink)
-			set_property_bool_t(t, "open", false);
-	}
-	return 0;
+    Tag *t = line2frame(ln, false);
+    if (!t)
+        return 1;
+    if(!t->contracted) {
+        t->contracted = true;
+        if(t->action == TAG_DET && t->jslink)
+            set_property_bool_t(t, "open", false);
+    }
+    return 0;
 }
 
 bool reexpandFrame(void)

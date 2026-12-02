@@ -197,7 +197,7 @@ static bool inputDisabled(const Tag *t);
 static bool inputHidden(const Tag *t);
 static bool inputReadonly(const Tag *t);
 static const char *get_general_property_string(const Tag *t, const char *name);
-const char *get_tagName(const Tag *t) { return get_general_property_string(t, "name"); }
+static const char *get_tagName(const Tag *t) { return get_general_property_string(t, "name"); }
 static const char *get_tagId(const Tag *t) { return get_general_property_string(t, "id"); }
 static const char *get_labelText(const Tag *t);
 
@@ -6026,7 +6026,7 @@ unparen:
 
     case TAG_DET:
 // defer to the javascript, they may have opened the details for us.
-        if(t->jslink)
+        if(t->jslink && allowJS)
             t->contracted = !get_property_bool_t(t, "open");
         if (!t->contracted) { // expanded frame
             sprintf(hnum, "\r%c%d*%s\r", InternalCodeChar, tagno,

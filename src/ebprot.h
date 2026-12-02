@@ -158,7 +158,6 @@ bool isHtmlElement(const Tag *t);
 void dwStart(void);
 bool tagHandler(int seqno, const char *name);
 void fillEmptySelect(Tag *sel);
-const char *get_tagName(const Tag *t);
 bool selsepCheck(const Tag *sel, const Tag *opt);
 void jSyncup(bool fromtimer, const Tag *active);
 void jSideEffects(void);
