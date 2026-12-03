@@ -4821,34 +4821,32 @@ static char *lessFile(const char *line)
 // Also used when frames or details are expanded and contracted.
 Tag *line2frame(int ln, bool frameonly)
 {
-	const char *line;
-	int n, opentag = 0, ln1 = ln;
-	const char *s;
-	for (; ln; --ln) {
-		line = (char *)fetchLine(ln, -1);
-		if (!opentag && ln < ln1
-		    && (s = stringInBufLine(line, "*--`\n"))) {
-			for (--s; s > line && *s != InternalCodeChar; --s) ;
-			if (*s == InternalCodeChar)
-				opentag = atoi(s + 1);
-			continue;
-		}
-		s = stringInBufLine(line, "*`--\n");
-		if (!s) continue;
-		for (--s; s > line && *s != InternalCodeChar; --s) ;
-		if (*s != InternalCodeChar) continue; // should not happen
-		n = atoi(s + 1);
-		if (!opentag) {
-			Tag *u = tagList[n];
-			if(!frameonly || u->action != TAG_DET) return u;
+    const char *line;
+    int n, opentag = 0, ln1 = ln;
+    const char *s;
+    for (; ln; --ln) {
+        line = (char *)fetchLine(ln, -1);
+        if (!opentag && ln < ln1
+            && (s = stringInBufLine(line, "*}`\n"))) {
+            for (--s; s > line && *s != InternalCodeChar; --s) ;
+            if (*s == InternalCodeChar) opentag = atoi(s + 1);
+            continue;
+        }
+        s = stringInBufLine(line, "*`{\n");
+        if (!s) continue;
+        for (--s; s > line && *s != InternalCodeChar; --s) ;
+        if (*s != InternalCodeChar) continue; // should not happen
+        n = atoi(s + 1);
+        if (!opentag) {
+            Tag *u = tagList[n];
+            if(!frameonly || u->action != TAG_DET) return u;
 // We're looking for frame and this is details, so skip it,
 // just pretend like we didn't see it.
-			continue;
-		}
-		if (n == opentag)
-			opentag = 0;
-	}
-	return 0;
+            continue;
+        }
+        if (n == opentag) opentag = 0;
+    }
+    return 0;
 }
 
 // return the title of a web page, or the file name

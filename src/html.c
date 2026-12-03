@@ -5975,7 +5975,7 @@ unparen:
         if (!retainTag) break;
         if (t->f1 && !t->contracted) { // expanded frame
             sprintf(hnum, "\r%c%d*%s\r", InternalCodeChar, tagno,
-            (opentag ? "`--" : "--`"));
+            (opentag ? "`{" : "}`"));
             ns_hnum();
             break;
         }
@@ -6030,7 +6030,7 @@ unparen:
             t->contracted = !get_property_bool_t(t, "open");
         if (!t->contracted) { // expanded frame
             sprintf(hnum, "\r%c%d*%s\r", InternalCodeChar, tagno,
-                (opentag ? "`--" : "--`"));
+                (opentag ? "`{" : "}`"));
             ns_hnum();
             break;
         }

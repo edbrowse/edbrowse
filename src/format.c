@@ -1255,127 +1255,127 @@ unbalance:
 
 char *htmlReformat(char *buf)
 {
-	const char *h, *nh, *s;
-	char c;
-	bool premode = false;
-	bool pretag, slash;
-	char *new;
-	int l, tagno, extra;
-	char *fmark;		/* mark the start of a frame */
+    const char *h, *nh, *s;
+    char c;
+    bool premode = false;
+    bool pretag, slash;
+    char *new;
+    int l, tagno, extra;
+    char *fmark; // mark the start of a frame
 
-	if(debugLayout) printf("rendered<%s>\n", buf);
-	cellDelimiters(buf);
-	if(debugLayout) printf("cells<%s>\n", buf);
-	html_tr(buf);
-	if(debugLayout) printf("translate<%s>\n", buf);
-	emphasizeSwap(buf);
-	if(debugLayout) printf("emphasize<%s>\n", buf);
-	anchorSwap(buf);
-	if(debugLayout) printf("swap<%s>\n", buf);
-	h3div(buf);
-	if(debugLayout) printf("h3div<%s>\n", buf);
-	anchorUnframe(buf);
-	if(debugLayout) printf("unframe<%s>\n", buf);
-	html_ws(buf);
-	if(debugLayout) printf("whitespace<%s>\n", buf);
+    if(debugLayout) printf("rendered<%s>\n", buf);
+    cellDelimiters(buf);
+    if(debugLayout) printf("cells<%s>\n", buf);
+    html_tr(buf);
+    if(debugLayout) printf("translate<%s>\n", buf);
+    emphasizeSwap(buf);
+    if(debugLayout) printf("emphasize<%s>\n", buf);
+    anchorSwap(buf);
+    if(debugLayout) printf("swap<%s>\n", buf);
+    h3div(buf);
+    if(debugLayout) printf("h3div<%s>\n", buf);
+    anchorUnframe(buf);
+    if(debugLayout) printf("unframe<%s>\n", buf);
+    html_ws(buf);
+    if(debugLayout) printf("whitespace<%s>\n", buf);
 
-	longcut = lperiod = lcomma = lright = lany = 0;
-	colno = 1;
-	pre_cr = 0;
-	lspace = 3;
+    longcut = lperiod = lcomma = lright = lany = 0;
+    colno = 1;
+    pre_cr = 0;
+    lspace = 3;
 
-	l = strlen(buf);
+    l = strlen(buf);
 /* Only a pathological web page gets longer after reformatting.
- * Those with paragraphs and nothing else to compress or remove.
- * Thus I allocate for the formfeeds, which correspond to paragraphs,
- * and are replaced with \n\n.
- * Plus some extra bytes for slop.
- * If you still overflow, even beyond the EXTRA,
- * it won't seg fault, you'll just lose some text. */
-	extra = REFORMAT_EXTRA + formfeedCount(buf, l);
-	new = allocMem(l + extra);
-	bl_start = bl_cursor = new;
-	bl_end = new + l + extra - 20;
-	bl_overflow = false;
+Those with paragraphs and nothing else to compress or remove.
+Thus I allocate for the formfeeds, which correspond to paragraphs,
+and are replaced with \n\n.
+Plus some extra bytes for slop.
+If you still overflow, even beyond the EXTRA,
+it won't seg fault, you'll just lose some text. */
+    extra = REFORMAT_EXTRA + formfeedCount(buf, l);
+    new = allocMem(l + extra);
+    bl_start = bl_cursor = new;
+    bl_end = new + l + extra - 20;
+    bl_overflow = false;
 
-	for (h = buf; (c = *h); h = nh) {
-		if (isspaceByte(c)) {
-			for (s = h + 1; isspaceByte(*s); ++s) ;
-			nh = s;
-			appendSpaceChunk(h, nh - h, premode);
-			if (lspace == 3) {
-				longcut = lperiod = lcomma = lright = lany = 0;
-				colno = 1;
-			}
-			continue;
-		}
+    for (h = buf; (c = *h); h = nh) {
+        if (isspaceByte(c)) {
+            for (s = h + 1; isspaceByte(*s); ++s) ;
+            nh = s;
+            appendSpaceChunk(h, nh - h, premode);
+            if (lspace == 3) {
+                longcut = lperiod = lcomma = lright = lany = 0;
+                colno = 1;
+            }
+            continue;
+        }
 
-		if (c != InternalCodeChar) {
-			for (s = h + 1; *s; ++s)
-				if (isspaceByte(*s) || *s == InternalCodeChar)
-					break;
-			nh = s;
-			appendPrintableChunk(h, nh - h, premode);
-			continue;
-		}
+        if (c != InternalCodeChar) {
+            for (s = h + 1; *s; ++s)
+                if (isspaceByte(*s) || *s == InternalCodeChar)
+                    break;
+            nh = s;
+            appendPrintableChunk(h, nh - h, premode);
+            continue;
+        }
 
-		// It's a tag
-		tagno = strtagno(h + 1, (char**)&nh);
-		c = *nh++;
-		if (!c || !strchr("{}<>*", c)) {
+        // It's a tag
+        tagno = strtagno(h + 1, (char**)&nh);
+        c = *nh++;
+        if (!c || !strchr("{}<>*", c)) {
 // this should never happen!
-			i_printf(MSG_BadTagCode, tagno, c);
-			appendOneChar('@');
-			nh = h + 1;
-			continue;
-		}
-		appendPrintableChunk(h, nh - h, premode);
-		preFormatCheck(tagno, &pretag, &slash);
-		if (pretag) {
-			premode = !slash;
-			if (!premode) {
+            i_printf(MSG_BadTagCode, tagno, c);
+            appendOneChar('@');
+            nh = h + 1;
+            continue;
+        }
+        appendPrintableChunk(h, nh - h, premode);
+        preFormatCheck(tagno, &pretag, &slash);
+        if (pretag) {
+            premode = !slash;
+            if (!premode) {
 /* This forces a new paragraph, so it last char was nl, erase it. */
-				char *w = bl_cursor - 1;
-				while (*w != InternalCodeChar)
-					--w;
-				if (w > bl_start && w[-1] == '\n') {
-					memmove(w - 1, w, bl_cursor - w);
-					--bl_cursor;
-				}
-			}
-		}
-	} // loop over text
+                char *w = bl_cursor - 1;
+                while (*w != InternalCodeChar)
+                    --w;
+                if (w > bl_start && w[-1] == '\n') {
+                    memmove(w - 1, w, bl_cursor - w);
+                    --bl_cursor;
+                }
+            }
+        }
+    } // loop over text
 
 /* close off the last line */
-	if (lspace < 2)
-		appendSpaceChunk("\n", 1, true);
-	*bl_cursor = 0;
-	l = bl_cursor - bl_start;
+    if (lspace < 2)
+        appendSpaceChunk("\n", 1, true);
+    *bl_cursor = 0;
+    l = bl_cursor - bl_start;
 /* Get rid of last space. */
-	if (l >= 2 && new[l - 1] == '\n' && new[l - 2] == ' ')
-		new[l - 2] = '\n', new[--l] = 0;
+    if (l >= 2 && new[l - 1] == '\n' && new[l - 2] == ' ')
+        new[l - 2] = '\n', new[--l] = 0;
 /* Don't need empty lines at the end. */
-	while (l > 1 && new[l - 1] == '\n' && new[l - 2] == '\n')
-		--l;
-	new[l] = 0;
+    while (l > 1 && new[l - 1] == '\n' && new[l - 2] == '\n')
+        --l;
+    new[l] = 0;
 /* Don't allow an empty buffer */
-	if (!l)
-		new[0] = '\n', new[1] = 0, l = 1;
+    if (!l)
+        new[0] = '\n', new[1] = 0, l = 1;
 
-	if (bl_overflow) {
+    if (bl_overflow) {
 /* we should print a more helpful error message here */
-		strcpy(new + l, "\n???");
-		l += 4;
-	}
+        strcpy(new + l, "\n???");
+        l += 4;
+    }
 
-/* It's a little thing really, but the blank line at the top of each frame annoys me */
-	fmark = new;
-	while ((fmark = strstr(fmark + 1, "*`--\n\n"))) {
-		if (isdigitByte(fmark[-1]))
-			strmove(fmark + 5, fmark + 6);
-	}
+// It's a little thing really, but the blank line at the top of each frame annoys me
+    fmark = new;
+    while ((fmark = strstr(fmark + 1, "*`{\n\n"))) {
+        if (isdigitByte(fmark[-1]))
+            strmove(fmark + 4, fmark + 5);
+    }
 
-	return new;
+    return new;
 }
 
 /*********************************************************************
