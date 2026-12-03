@@ -1118,9 +1118,9 @@ bool balanceLine(const char *line, int mark)
 {
 	char c, d;		/* open and close */
 	char selected;
-	static const char openlist[] = "{([<`";
-	static const char closelist[] = "})]>'";
-	static const char alllist[] = "{}()[]<>`'ud";
+	static const char openlist[] = "{([<";
+	static const char closelist[] = "})]>";
+	static const char alllist[] = "{}()[]<>ud";
 	char *t;
 	int level = 0;
 	int i, direction, forward, backward;
