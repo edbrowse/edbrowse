@@ -6023,14 +6023,29 @@ class XMLHttpRequest extends EventTarget
     // parse the returned data
     parseResponse()
     {
-        const responsebody_array = this.$entire.split("\r\n\r\n");
-        let success = parseInt(responsebody_array[0]);
-        let code = parseInt(responsebody_array[1]);
-        let url2 = responsebody_array[2];
-        let http_headers = responsebody_array[3];
-        for (let i = 0; i < 4; ++i) responsebody_array[i] = "";
-        this.responseText = responsebody_array[4];
-        if (typeof this.responseText != "string") this.responseText = "";
+        // $entire holds success, http code, url, headers and body,
+        // separated by blank lines; see nat_fetchHTTP and httpConnectBack3.
+        // Cut off the four leading fields one by one, and keep the rest as
+        // the body. Do not split the whole string: the body is arbitrary data
+        // and may contain a blank line itself, which would truncate it.
+        // A missing separator leaves the remaining fields empty.
+        const fields = [];
+        let rest = this.$entire;
+        for (let i = 0; i < 4; ++i) {
+            const j = rest.indexOf("\r\n\r\n");
+            if (j < 0) {
+                fields.push(rest);
+                rest = "";
+                continue;
+            }
+            fields.push(rest.slice(0, j));
+            rest = rest.slice(j + 4);
+        }
+        let success = parseInt(fields[0]);
+        let code = parseInt(fields[1]);
+        let url2 = fields[2];
+        let http_headers = fields[3];
+        this.responseText = rest;
         // some want responseText, some just want response
         this.response = this.responseText;
         let hhc = http_headers.split(/\r?\n/);
