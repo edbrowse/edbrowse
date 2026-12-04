@@ -1459,8 +1459,8 @@ Contact the developers if you feel other editor commands should be optimized.
 <h2 id="brace">Balancing Braces</h2>
 
 <p>
-The capital B command is of interest to programmers,
-and will probably not be used by casual home users.
+The capital B command is of interest to programmers primarily,
+though it can also be used to navigate frames or details sections on a web page.
 It locates the line with the balancing brace, parenthesis, or bracket.
 Consider the following code fragment.
 
@@ -4351,13 +4351,13 @@ Frame {bottom}
 <p>
 Frame {navigation}
 <br>
-`--
+`{
 <br>
 This is the home page of blah blah blah.
 Interesting information about blah blah blah.
 We've got the lowest prices anywhere.
 <br>
---`
+}`
 <br>
 Frame {bottom}
 
@@ -4373,7 +4373,12 @@ Details {The many-worlds interpretation of quantum mechanics}
 This is similar to a frame.
 Type exp, or g, to expand it; type ctr to contract.
 Type ,exp to expand all details on the page, and ,ctr to contract the entire page.
-Details are enclosed in `-- and --`, just like a frame.
+Details are enclosed in `{ and }`, just like a frame.
+
+<p>
+Since braces are used, the B command can be used to jump to the start or end of a frame or details section.
+Use B}2 to jump back to the outer frame containing the current frame, and so on.
+Remember that frames or details can be nested.
 
 <hr>
 <h1 id=jsc>Chapter 5, Javascript</h1>
