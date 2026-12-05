@@ -3456,7 +3456,11 @@ static const char *get_labelText(const Tag *t)
     } else { // explicit association
         const char *tagid = get_tagId(t);
         if(!tagid) goto nolabel;
-        label = gebi_c(t, tagid, 2);
+// tagid could be the result of get_general_property_string, and unreliable
+// across many more calls to that function; so clone it.
+        char *tagid2 = cloneString(tagid);
+        label = gebi_c(t, tagid2, 2);
+        free(tagid2);
         if(!label) goto nolabel;
     }
 // this won't work with <lable><i>text here </i></lable>
