@@ -646,30 +646,30 @@ static void gotoLocation(char *url, int delay, bool rf, Frame *f)
 // helper function for meta tag
 void htmlMetaHelper(const Tag *t)
 {
-	const char *name;
-	const char *content, *heq, *charset;
-	char **ptr;
-	char *copy = 0;
+    const char *name;
+    const char *content, *heq, *charset;
+    char **ptr;
+    char *copy = 0;
 
 /* if we're generating a cookie, we better get the frame right,
  * because that's the url that the cookie belongs to.
  * I think the frame is correct anyways, because we are parsing html,
  * but just to be safe ... */
-	cf = t->f0;
+    cf = t->f0;
 
 // if multiple charsets, the first one wins
-	charset = attribVal(t, "charset");
-	if(charset && *charset && !cf->charset)
-		cf->charset = charset;
+    charset = attribVal(t, "charset");
+    if(charset && *charset && !cf->charset)
+        cf->charset = charset;
 
-	name = attribVal(t, "name");
-	content = attribVal(t, "content");
-	copy = cloneString(content);
-	heq = attribVal(t, "http-equiv");
+    name = attribVal(t, "name");
+    content = attribVal(t, "content");
+    copy = cloneString(content);
+    heq = attribVal(t, "http-equiv");
 
-	if (heq && content) {
-		bool rc;
-		int delay;
+    if (heq && content) {
+        bool rc;
+        int delay;
 
 /* It's not clear if we should process the http refresh command
  * immediately, the moment we spot it, or if we finish parsing
@@ -682,99 +682,95 @@ void htmlMetaHelper(const Tag *t)
  * Bear in mind, we really don't want to refresh if we're working
  * on a local file. */
 
-		if (stringEqualCI(heq, "Set-Cookie")) {
-			rc = receiveCookie(cf->fileName, content);
-			debugPrint(3, rc ? "jar" : "rejected");
-		}
+        if (stringEqualCI(heq, "Set-Cookie")) {
+            rc = receiveCookie(cf->fileName, content);
+            debugPrint(3, rc ? "jar" : "rejected");
+        }
 
-		if (allowRedirection && !browseLocal
-		&& ! cw->imapMode3 && !ismc
-		    && stringEqualCI(heq, "Refresh")) {
-			if (parseRefresh(copy, &delay)) {
-				char *newcontent;
-				unpercentHost(copy);
-				newcontent = resolveURL(cf->hbase, copy);
-				gotoLocation(newcontent, delay, true, cf);
-			}
-		}
-	}
+        if (allowRedirection && !browseLocal
+          && ! cw->imapMode3 && !ismc
+          && stringEqualCI(heq, "Refresh")) {
+            if (parseRefresh(copy, &delay)) {
+                char *newcontent;
+                unpercentHost(copy);
+                newcontent = resolveURL(cf->hbase, copy);
+                gotoLocation(newcontent, delay, true, cf);
+            }
+        }
+    }
 
-	if (name) {
-		ptr = 0;
-		if (stringEqualCI(name, "author"))
-			ptr = &cw->htmlauthor;
-		if (stringEqualCI(name, "description"))
-			ptr = &cw->htmldesc;
-		if (stringEqualCI(name, "generator"))
-			ptr = &cw->htmlgen;
-		if (stringEqualCI(name, "keywords"))
-			ptr = &cw->htmlkey;
-		if (ptr && !*ptr && content) {
-			stripWhite(copy);
-			*ptr = copy;
-			copy = 0;
-		}
-	}
+    if (name) {
+        ptr = 0;
+        if (stringEqualCI(name, "author")) ptr = &cw->htmlauthor;
+        if (stringEqualCI(name, "description")) ptr = &cw->htmldesc;
+        if (stringEqualCI(name, "generator")) ptr = &cw->htmlgen;
+        if (stringEqualCI(name, "keywords")) ptr = &cw->htmlkey;
+        if (ptr && !*ptr && content) {
+            stripWhite(copy);
+            *ptr = copy;
+            copy = 0;
+        }
+    }
 
-	nzFree(copy);
+    nzFree(copy);
 }
 
 static void debugGenerated(const char *h)
 {
-	const char *h1, *h2;
-	h1 = strstr(h, "<body>"); // it should be there
-	h1 = h1 ? h1 + 6 : h;
+    const char *h1, *h2;
+    h1 = strstr(h, "<body>"); // it should be there
+    h1 = h1 ? h1 + 6 : h;
 // and </body> should be at the end
-	h2 = h + strlen(h) - 7;
+    h2 = h + strlen(h) - 7;
 // Yeah this is one of those times I override const, but I put it back,
 // so it's like a const string.
-	*(char*)h2 = 0;
-	if(debugLevel == 3) {
-		if(strlen(h1) >= 200)
-			debugPrint(3, "Generated ↑long↑");
-		else
-			debugPrint(3, "Generated ↑%s↑", h1);
-	} else
-		debugPrint(4, "Generated ↑%s↑", h1);
-	*(char*)h2 = '<';
+    *(char*)h2 = 0;
+    if(debugLevel == 3) {
+        if(strlen(h1) >= 200)
+            debugPrint(3, "Generated ↑long↑");
+        else
+            debugPrint(3, "Generated ↑%s↑", h1);
+    } else
+        debugPrint(4, "Generated ↑%s↑", h1);
+    *(char*)h2 = '<';
 }
 
 static void runGeneratedHtml(Tag *t, const char *h)
 {
-	debugPrint(3, "parse html from docwrite");
-	debugPrint(4, "parse under %s %d", t->info->name, t->seqno);
-	debugGenerated(h);
-	const int startpos = htmlScanner(h, t, 3);
-	prerender(startpos);
-	decorate(startpos, 0);
-	debugPrint(3, "end parse html from docwrite");
-	run_function_onearg_win(cf, "markUpwardCollections", t);
+    debugPrint(3, "parse html from docwrite");
+    debugPrint(4, "parse under %s %d", t->info->name, t->seqno);
+    debugGenerated(h);
+    const int startpos = htmlScanner(h, t, 3);
+    prerender(startpos);
+    decorate(startpos, 0);
+    debugPrint(3, "end parse html from docwrite");
+    run_function_onearg_win(cf, "markUpwardCollections", t);
 }
 
 // acid3 test[0] says we don't process a css file if it's content type is
 // text/html. Should I test for anything outside of text/css?
 bool cssCompatibleContent(const char *s)
 {
-	if (s && *s &&
-	    !stringEqual(s, "text/css") &&
-	    !stringEqual(s, "text/plain")) {
-		debugPrint(3,   "css suppressed because content type is %s", s);
-		return false;
-	}
-	return true;
+    if (s && *s &&
+      !stringEqual(s, "text/css") &&
+      !stringEqual(s, "text/plain")) {
+        debugPrint(3,   "css suppressed because content type is %s", s);
+        return false;
+    }
+    return true;
 }
 
 // acid says a frame has to be text/html, not even text/plain.
 // I don't know about xml.
 bool frameCompatibleContent(const char *s)
 {
-	if (s && *s &&
-	    !stringEqual(s, "text/html") &&
-	    !stringEqual(s, "text/xml")) {
-		debugPrint(3,   "frame suppressed because content type is %s", s);
-		return false;
-	}
-	return true;
+    if (s && *s &&
+      !stringEqual(s, "text/html") &&
+      !stringEqual(s, "text/xml")) {
+        debugPrint(3,   "frame suppressed because content type is %s", s);
+        return false;
+    }
+    return true;
 }
 
 /*********************************************************************
