@@ -4019,7 +4019,16 @@ function onmessage$$running() {
         alert3(`${this.nodeName} context ${this.eb$ctx} processes message of length ${datalength} ↑${datashow}↑`);
         rc = true;
         const e = new (my$win().Event)("message");
-        for (const p of ["origin", "ports", "source"]) e[p] = me[p];
+        // A message from a port or a worker has no origin and no source;
+        // the standard says empty string and null then, not undefined.
+        // Make the empty list of ports an Array of the receiving window.
+        e.origin = me.origin ?? "";
+        e.source = me.source ?? null;
+        e.ports = me.ports ?? new (my$win().Array);
+        // The browser made this event, no script did. A handler may check.
+        // This is no guarantee: a script that reaches a queue can push an
+        // entry of its own, and edbrowse does not wall frames off.
+        e.isTrusted = true;
         e.data = my$win().structuredClone(me.data);
         // Correct per mdn
         e.bubbles = false;
