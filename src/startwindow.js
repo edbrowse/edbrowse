@@ -7925,14 +7925,15 @@ alert3(alertstring);
 var e = new IntersectionObserverEntry;
 e.target = t;
 e.isIntersecting = true; // target is visible
-e.intersectingRatio = 1.0; // the whole target is visible
+e.intersectionRatio = 1.0; // the whole target is visible
 // bounding rectangle is just the whole damn screen,
 // hope nobody ever looks at it or expects it to be real.
 e.boundingClientRect = this.root ? this.root.getBoundingClientRect() : document.getBoundingClientRect();
 // I don't even know what these are!
 e.rootBounds = e.intersectionRect = e.boundingClientRect;
 // I guess we're ready to roll
-queueMicrotask(() => this.callback([e]));
+// Pass the observer as well; a callback often calls observer.unobserve().
+queueMicrotask(() => this.callback([e], this));
 // in edbrowse the target remains visible forever, callback will never be called again.
 // We don't have to remember target or the conditions of intersection etc.
 }

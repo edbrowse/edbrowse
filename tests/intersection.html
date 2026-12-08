@@ -1,0 +1,31 @@
+<head></head><body>
+<p id=show>start</p>
+<script>
+// edbrowse treats every observed element as visible, and says so once.
+// Check what the callback receives; it runs as a microtask.
+let msg = "ok";
+function check(value, label) { if(!value) msg += "|" + label; }
+const show = document.getElementById("show");
+let calls = 0;
+try {
+const observer = new IntersectionObserver(function(entries, o) {
+    ++calls;
+    check(o === observer, "no observer argument");
+    check(this === observer, "this is not the observer");
+    check(Array.isArray(entries) && entries.length == 1, "entries");
+    const e = entries[0];
+    check(e.target === show, "target");
+    check(e.isIntersecting === true, "not intersecting");
+    check(e.intersectionRatio === 1, "ratio " + e.intersectionRatio);
+    // A typical callback stops watching once the element shows up.
+    o.unobserve(e.target);
+});
+observer.observe(show);
+} catch(e) { msg += "|exception " + e; }
+
+setTimeout(() => {
+    check(calls == 1, "callback ran " + calls + " times");
+    show.textContent = msg;
+}, 200);
+</script>
+</body>
