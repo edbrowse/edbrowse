@@ -303,6 +303,19 @@ static void reset_header_state(struct i_get *g)
 	g->modtime = 0;
 	nzFree0(g->etag);
 	g->auth_realm[0] = 0;
+// Those headers may have set download state 1, which offers a download
+// once the body arrives. Clear it.
+// In an http transfer only the header callback sets state 1.
+	if (g->down_state == 1)
+		g->down_state = 0;
+}
+
+// Tell whether a status line announces an informational reply, 100 to 199.
+static bool interim_status(const char *line, size_t len)
+{
+	const char *s = memchr(line, ' ', len);
+	return s && len - (s - line) >= 4 && s[1] == '1' &&
+	    isdigitByte(s[2]) && isdigitByte(s[3]);
 }
 
 static void i_get_free(struct i_get *g, bool nodata)
@@ -2548,6 +2561,12 @@ static CURL *http_curl_init(struct i_get *g)
 	curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, allowRedirection);
 */
 	curl_easy_setopt(h, CURLOPT_AUTOREFERER, (long)sendReferrer);
+// Keep the reply of a proxy to CONNECT away from the header callback.
+// It does not describe the document either, and the proxy is not the
+// site. libcurl offers this since 7.54.0.
+#if LIBCURL_VERSION_NUM >= 0x073600
+	curl_easy_setopt(h, CURLOPT_SUPPRESS_CONNECT_HEADERS, 1l);
+#endif
 	if (ftpActive)
 		curl_easy_setopt(h, CURLOPT_FTPPORT, "-");
 	else
@@ -2806,11 +2825,19 @@ curl_header_callback(char *header_line, size_t size, size_t nmemb,
 // such as the answer of a proxy to CONNECT, see reset_header_state().
 // Do this on every status line, not only when headers are pending:
 // after a 401, the retry starts with an empty string but stale fields.
-	if (bytes_in_line >= 5 && !memcmp(header_line, "HTTP/", 5)) {
+	if (g->is_http && bytes_in_line >= 5 &&
+	    !memcmp(header_line, "HTTP/", 5)) {
 		if (g->headers_len)
 			debugPrint(4, "new header block");
 		reset_header_state(g);
+		g->interim = interim_status(header_line, bytes_in_line);
 	}
+
+// Skip an informational reply altogether, such as 103 Early Hints.
+// Its headers do not describe the document. Without this, a content type
+// in such a reply could start a plugin or offer a download.
+	if (g->interim)
+		return bytes_in_line;
 
 	stringAndBytes(&g->headers, &g->headers_len,
 		       header_line, bytes_in_line);
