@@ -231,7 +231,7 @@ static Tag *locateOptionByName(const Tag *sel,
     return 0;
 }
 
-static Tag *locateOptionByNum(const Tag *sel, int n)
+static Tag *locateOptionByNum(int n)
 {
     Tag *t, **w;
     int cnt = 0;
@@ -304,7 +304,7 @@ static bool locateOptions(const Tag *sel, const char *input,
         if (!t) {
             n = stringIsNum(iopt);
             if (n >= 0)
-                t = locateOptionByNum(sel, n);
+                t = locateOptionByNum(n);
         }
         if (!t)
             t = locateOptionByName(sel, iopt, &pmc, false);
@@ -2844,7 +2844,7 @@ Here is a small page to test some of these select option cases.
             if((z = attribVal(t, "size")) && (zv = stringIsNum(z)) && zv > 1)
                 goto options_ok;
             gatherOptions(t);
-            const Tag *u = locateOptionByNum(t, 1);
+            const Tag *u = locateOptionByNum(1);
             if(u && stringEqual(u->textval, display) && !*u->value &&
             !(u->parent && u->parent->action == TAG_OPTG)) {
                 nzFree(display);
