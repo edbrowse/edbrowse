@@ -4,6 +4,7 @@
 // Exercise Worker with scripts from data: and blob urls; this needs no network.
 // The answers arrive by message, so collect them and report after a timeout.
 let msg = "ok";
+isedbrowse = navigator.userAgent.substr(0, 8) == "edbrowse";
 function check(value, label) { if(!value) msg += "|" + label; }
 function throws(callback, name, label) {
     try { callback(); msg += "|no exception " + label; }
@@ -18,8 +19,11 @@ check(typeof Worker == "function", "no Worker");
 throws(() => new Worker(), "TypeError", "no url");
 throws(() => new Worker("http://other.example.com/w.js"), "SecurityError",
     "cross origin");
+if(isedbrowse) {
+// chrome has module workers
 throws(() => new Worker(dataURL(""), {type: "module"}), "NotSupportedError",
     "module");
+}
 
 // A worker sees itself, not the page, and answers a message.
 // The handler is an assignment to a bare name, as many workers write it.
