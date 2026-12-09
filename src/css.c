@@ -3800,7 +3800,7 @@ so by keeping the first one, I get around that test.
 
 // Is name one of the whitespace separated words in the node's class?
 // This is the test that qsaMatch() makes for a class modifier.
-static bool tagHasClass(const Tag *t, const char *name)
+static bool tagHasClass(const char *name)
 {
     const char *v = tag_class, *q;
     int l = strlen(name);
@@ -3822,7 +3822,7 @@ static bool cssKeyMatch(const struct desc *d, const Tag *t)
         return false;
     if (d->keyid && !stringEqual(tag_id, d->keyid))
         return false;
-    if (d->keyclass && !tagHasClass(t, d->keyclass))
+    if (d->keyclass && !tagHasClass(d->keyclass))
         return false;
     return true;
 }
