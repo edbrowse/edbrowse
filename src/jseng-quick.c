@@ -297,6 +297,7 @@ static JSValue nat_set_innerHTML(JSContext * cx, JSValueConst this, int argc, JS
     }
     JS_ReleaseString(h);
     (void) this;
+    (void) argc;
     return JS_UNDEFINED;
 }
 
@@ -315,6 +316,8 @@ static JSValue nat_set_value(JSContext * cx, JSValueConst this, int argc, JSValu
         nzFree(k);
     }
     debugPrint(5, "setter v out");
+    (void) argc;
+    (void) this;
     return JS_UNDEFINED;
 }
 
@@ -1476,6 +1479,8 @@ static JSValue nat_allow_css(JSContext * cx, JSValueConst this, int argc, JSValu
         JS_FreeAtom(cx, a);
     }
     (void) this;
+    (void) argc;
+    (void) argv;
     return keys;
 }
 
