@@ -1451,9 +1451,8 @@ static JSValue nat_ok(JSContext * cx, JSValueConst this, int argc, JSValueConst 
 {
     JSValue keys = JS_NewArray(cx);
     if(argc >= 1 && JS_IsObject(argv[0])) {
-        int i;
         JSPropertyEnum *p_list;
-        uint32_t p_len;
+        uint32_t p_len, i;
         JS_GetOwnPropertyNames(cx, &p_list, &p_len, argv[0], JS_GPN_STRING_MASK);
         for(i=0; i<p_len; ++i) {
             JSAtom a = JS_NewAtomUInt32(cx, i);
