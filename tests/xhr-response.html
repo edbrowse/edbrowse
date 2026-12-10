@@ -18,7 +18,7 @@ function reply(headers, body) {
 // The body contains blank lines of its own, as multipart data or a
 // header-like payload would. Keep all of it.
 const body = "first\r\n\r\nsecond\r\n\r\n\r\nthird";
-let x = reply("HTTP/2 200 \r\nContent-Type: text/plain; charset=UTF-8\r\n" +
+x = reply("HTTP/2 200 \r\nContent-Type: text/plain; charset=UTF-8\r\n" +
     "X-Test: a: b\r\n\r\n", body);
 check(x.responseText === body, "body truncated");
 check(x.response === body, "response differs");
@@ -43,14 +43,15 @@ check(x.responseText === "", "trimmed reply");
 check(x.getResponseHeader("content-type") === "text/plain",
     "content type of trimmed reply");
 
-// An xml reply still goes to the DOMParser. Only check that it went there:
-// the DOMParser of edbrowse does not parse xml yet.
 x = reply("HTTP/2 200 \r\nContent-Type: text/xml\r\n\r\n", "<a>b</a>");
 check(x.responseXML, "xml not parsed");
+// in xml, nodeName not converted to upper case.
+check(x.responseXML.firstChild.nodeName == 'a', "xml nodeName not a");
+check(x.responseXML.firstChild.firstChild.data == 'b', "xml text not b");
 
-document.getElementById("show").textContent = msg;
+show.textContent = msg;
 } catch(e) {
-document.getElementById("show").textContent = "exception " + e;
+show.textContent = "exception " + e;
 }
 </script>
 </body>
