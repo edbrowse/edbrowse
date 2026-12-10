@@ -124,23 +124,22 @@ return EJ_PROP_NONE;
 return typeof_property(t->f0->cx, *((JSValue*)t->jv), name);
 }
 
-/* Return a property as a string, if it is
- * string compatible. The string is allocated, free it when done. */
+// Return a property as a string, if it is
+// string compatible. The string is allocated, free it when done.
 static char *get_property_string(JSContext *cx, JSValueConst parent, const char *name)
 {
-	JSValue v = JS_GetPropertyStr(cx, parent, name);
-	const char *s;
-	char *s0 = NULL;
-	enum ej_proptype proptype = top_proptype(cx, v);
-	if (proptype != EJ_PROP_NONE) {
-		s = JS_ToCString(cx, v);
-		s0 = cloneString(s);
-		JS_ReleaseString(s);
-		if (!s0)
-			s0 = emptyString;
-	}
-	JS_Release(v);
-	return s0;
+    JSValue v = JS_GetPropertyStr(cx, parent, name);
+    const char *s;
+    char *s0 = NULL;
+    enum ej_proptype proptype = top_proptype(cx, v);
+    if (proptype != EJ_PROP_NONE) {
+        s = JS_ToCString(cx, v);
+        s0 = cloneString(s);
+        JS_ReleaseString(s);
+        if (!s0) s0 = emptyString;
+    }
+    JS_Release(v);
+    return s0;
 }
 
 char *get_property_string_t(const Tag *t, const char *name)
@@ -175,20 +174,19 @@ return get_property_bool(t->f0->cx, *((JSValue*)t->jv), name);
 
 static int get_property_number(JSContext *cx, JSValueConst parent, const char *name)
 {
-	JSValue v = JS_GetPropertyStr(cx, parent, name);
-	int32_t n = -1;
-	if(JS_IsNumber(v))
+    JSValue v = JS_GetPropertyStr(cx, parent, name);
+    int32_t n = -1;
+    if(JS_IsNumber(v))
 // This will truncate if the number is floating point, I think
-		JS_ToInt32(cx, &n, v);
-	JS_Release(v);
-	return n;
+        JS_ToInt32(cx, &n, v);
+    JS_Release(v);
+    return n;
 }
 
 int get_property_number_t(const Tag *t, const char *name)
 {
-if(!t->jslink || !allowJS)
-return -1;
-return get_property_number(t->f0->cx, *((JSValue*)t->jv), name);
+    if(!t->jslink || !allowJS) return -1;
+    return get_property_number(t->f0->cx, *((JSValue*)t->jv), name);
 }
 
 // This returns 0 if there is no such property, or it isn't an object.
@@ -618,9 +616,11 @@ static bool run_function_bool(JSContext *cx, JSValueConst parent, const char *na
 
     if(cx != cf->cx) {
         JSValue g = JS_GetGlobalObject(cx);
-        int jj = get_property_number(cx, g, "eb$ctx");
+        int running_ctx = get_property_number(cx, g, "eb$ctx");
         JS_Release(g);
-        debugPrint(dbl, "running function %s in context %d but current context is %d", name, jj, cf->gsn);
+        debugPrint(dbl,
+          "running function %s in context %d but current context is %d",
+          name, running_ctx, cf->gsn);
         // run it anyways and hope we know what we're doing
     }
 
@@ -3204,53 +3204,58 @@ by DOM calls or innerHTML etc.
 
 bool my_ExecutePendingMessagePorts(void)
 {
-	int i, j, length, owner;
-	JSContext *cx0;
-	Frame *f0, *f1;
-	JSValue g, ra;
-	bool rc = false;
+    int i, j, length, owner;
+    char *owner_string;
+    JSContext *cx0;
+    Frame *f0, *f1;
+    JSValue g, ra;
+    bool rc = false;
 // This mucks with cw and cf, the calling routine must preserve them.
-	for (i = 1; i <= maxSession; ++i) {
-		if(!(cw = sessionList[i].lw) ||
-		!cw->browseMode)
-			continue;
-		for (f0 = &(cw->f0); f0; f0 = f0->next) {
+    for (i = 1; i <= maxSession; ++i) {
+        if(!(cw = sessionList[i].lw) ||
+        !cw->browseMode)
+            continue;
+        for (f0 = &(cw->f0); f0; f0 = f0->next) {
 // javascript has to be set up for this particular frame
-			if(!f0->jslink)
-				continue;
-			cx0 = f0->cx;
+            if(!f0->jslink)
+                continue;
+            cx0 = f0->cx;
 // grab the message channel registry for this frame
-			g = *(JSValue*)f0->winobj;
-			ra = JS_GetPropertyStr(cx0, g, "mp$registry");
-			if(!JS_IsArray(ra)) {
+            g = *(JSValue*)f0->winobj;
+            ra = JS_GetPropertyStr(cx0, g, "mp$registry");
+            if(!JS_IsArray(ra)) {
 // no registry, don't do anything.
 // This should never happen.
-				JS_Release(ra);
-				debugPrint(3, "context %d has no mp$registry", f0->gsn);
-				continue;
-			}
+                JS_Release(ra);
+                debugPrint(3, "context %d has no mp$registry", f0->gsn);
+                continue;
+            }
 // step through the ports in the registry
-			length = get_arraylength(cx0, ra);
-			for (j = 0; j < length; ++j) {
-				JSValue port = get_array_element_object(cx0, ra, j);
-				owner = get_property_number(cx0, port, "eb$ctx");
+            length = get_arraylength(cx0, ra);
+            for (j = 0; j < length; ++j) {
+                JSValue port = get_array_element_object(cx0, ra, j);
+// allow for a web worker context such as 1w17
+                owner_string = get_property_string(cx0, port, "eb$ctx");
+                owner = -1;
+                if(isdigit(owner_string[0])) owner = atoi(owner_string);
+                nzFree(owner_string);
 // find the frame that owns this port
-				for (f1 = &(cw->f0); f1; f1 = f1->next)
-					if(f1->gsn == owner) break;
-				if(f1) { // ok
-					if(f1->jslink && f1->cx) {
-						cf = f1; // set current frame
-						rc |= run_function_bool(cf->cx, port, "onmessage$$running");
-					}
-				} else {
-					debugPrint(3, "no frame for MessagePort.context %d", owner);
-				}
-				JS_Release(port);
-			}
-			JS_Release(ra);
-		}
-	}
-	return rc;
+                for (f1 = &(cw->f0); f1; f1 = f1->next)
+                    if(f1->gsn == owner) break;
+                if(f1) { // ok
+                    if(f1->jslink && f1->cx) {
+                        cf = f1; // set current frame
+                        rc |= run_function_bool(cf->cx, port, "onmessage$$running");
+                    }
+                } else {
+                    debugPrint(3, "no frame for MessagePort.context %d", owner);
+                }
+                JS_Release(port);
+            }
+            JS_Release(ra);
+        }
+    }
+    return rc;
 }
 
 // We don't use this function any more
