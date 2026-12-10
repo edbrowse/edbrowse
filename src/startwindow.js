@@ -7613,13 +7613,15 @@ a page cannot see or replace the helpers.
     function workerEndpoint(o, nodeName)
     {
         odp(o, "onmessage$$queue", {value: []});
-        odp(o, "eb$ctx", {value: eb$ctx});
+        ++workerEndpoint.seqno;
+        odp(o, "eb$ctx", {value: eb$ctx + 'w' + workerEndpoint.seqno});
         odp(o, "eb$pause", {value: false, writable: true});
         // The debug output prints this name, and so does uptrace.
         odp(o, "nodeName", {value: nodeName});
         odp(o, "onmessage$$running", {value: mw$.onmessage$$running});
         mp$registry.push(o);
     }
+    workerEndpoint.seqno = 0;
 
     // Queue a message for an endpoint. Clone it now, not at delivery:
     // the sender may change the object in the meantime.
