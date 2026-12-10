@@ -144,12 +144,21 @@ dead.terminate();
 dead.postMessage(2);
 const closer = new Worker(dataURL(`postMessage("one"); close(); postMessage("two");`));
 const closed = expect("close");
-closer.onmessage = (e) => { closed(); check(e.data === "one", "message after close"); };
+/* This worker issues message(one), close, message(two).
+In our world, the second message doesn't even post.
+eb$pause is set to true and that blocks the second message.
+This seems corect - but chrome posts and then receives the second message,
+even after close. I don't understand that and I'm not going to emulate it.
+I simply allow for it. */
+closer.onmessage = isedbrowse ?
+(e) => { closed(); check(e.data === "one", "message after close"); }
+:
+(e) => { closed(); check(e.data === "one" || e.data === "two", "message after close"); };
 } catch(e) { msg += "|exception " + e; }
 
 setTimeout(() => {
     for(const label of pending) msg += "|missing " + label;
     document.getElementById("show").textContent = msg;
-}, 1500);
+}, 1000);
 </script>
 </body>
