@@ -6023,14 +6023,29 @@ class XMLHttpRequest extends EventTarget
     // parse the returned data
     parseResponse()
     {
-        const responsebody_array = this.$entire.split("\r\n\r\n");
-        let success = parseInt(responsebody_array[0]);
-        let code = parseInt(responsebody_array[1]);
-        let url2 = responsebody_array[2];
-        let http_headers = responsebody_array[3];
-        for (let i = 0; i < 4; ++i) responsebody_array[i] = "";
-        this.responseText = responsebody_array[4];
-        if (typeof this.responseText != "string") this.responseText = "";
+        // $entire holds success, http code, url, headers and body,
+        // separated by blank lines; see nat_fetchHTTP and httpConnectBack3.
+        // Cut off the four leading fields one by one, and keep the rest as
+        // the body. Do not split the whole string: the body is arbitrary data
+        // and may contain a blank line itself, which would truncate it.
+        // A missing separator leaves the remaining fields empty.
+        const fields = [];
+        let rest = this.$entire;
+        for (let i = 0; i < 4; ++i) {
+            const j = rest.indexOf("\r\n\r\n");
+            if (j < 0) {
+                fields.push(rest);
+                rest = "";
+                continue;
+            }
+            fields.push(rest.slice(0, j));
+            rest = rest.slice(j + 4);
+        }
+        let success = parseInt(fields[0]);
+        let code = parseInt(fields[1]);
+        let url2 = fields[2];
+        let http_headers = fields[3];
+        this.responseText = rest;
         // some want responseText, some just want response
         this.response = this.responseText;
         let hhc = http_headers.split(/\r?\n/);
@@ -7555,7 +7570,299 @@ swp("TextDecoder", mw$.TextDecoder)
 swp("MessagePort", mw$.MessagePort)
 swp("MessageChannel", mw$.MessageChannel)
 swp("mp$registry", []) // MessagePort registry
-swpc("URLSearchParams", mw$.URLSearchParams)
+swpc("URLSearchParams", mw$.URLSearchParams);
+
+/*********************************************************************
+Web workers.
+A worker runs a script apart from the page, and talks to it by messages.
+No second thread and no second js context stands behind this Worker.
+The script runs in the context of the window that created it, inside a
+function, with a WorkerGlobalScope object in front of the window.
+The script finds self, postMessage, onmessage and so on in that object,
+and it finds window and document undefined, as a real worker does.
+Messages travel through the queues that MessagePort uses, see shared.js,
+so my_ExecutePendingMessagePorts() delivers them from the timer loop.
+
+This is not a security boundary. The script has every right of its page.
+Hiding window and document only answers the question "am I a worker";
+Function("return this")() still returns the window. A browser gives a
+worker from a data: url an origin of its own, and some sites confine
+foreign code in a worker. Neither holds here.
+
+Know the other limits before you rely on this.
+The script blocks the page while it runs.
+It shares the built-in objects, such as Array.prototype, with the page.
+An assignment to a bare name lands on window, not on self, unless the
+script declares the name or self holds it. This includes the forwarded
+globals: fetch = f replaces the fetch of the page, self.fetch = f only
+that of the worker.
+A top level var or function stays local to its script: importScripts()
+only shares what the imported script assigns to self.
+An exception in a handler of the worker goes to the debug log; the page
+gets an error event only when the script fails to load or to start.
+Module workers are not supported.
+
+Wrap all of this in a function. Only Worker becomes a property of window;
+a page cannot see or replace the helpers.
+*********************************************************************/
+
+(function() {
+
+    // Make o an endpoint of a message queue, as a MessagePort is.
+    // Register it, so that the timer loop finds its pending messages.
+    function workerEndpoint(o, nodeName)
+    {
+        odp(o, "onmessage$$queue", {value: []});
+        ++workerEndpoint.seqno;
+        odp(o, "eb$ctx", {value: eb$ctx + 'w' + workerEndpoint.seqno});
+        odp(o, "eb$pause", {value: false, writable: true});
+        // The debug output prints this name, and so does uptrace.
+        odp(o, "nodeName", {value: nodeName});
+        odp(o, "onmessage$$running", {value: mw$.onmessage$$running});
+        mp$registry.push(o);
+    }
+    workerEndpoint.seqno = 0;
+
+    // Queue a message for an endpoint. Clone it now, not at delivery:
+    // the sender may change the object in the meantime.
+    // A message has no origin and no source, unlike window.postMessage().
+    function workerPost(to, message, transfer)
+    {
+        // Drop the message if the receiver has stopped.
+        if (to.eb$pause) return;
+        // The second argument is a list of objects or {transfer: list}.
+        if (transfer && !Array.isArray(transfer)) transfer = transfer.transfer;
+        const data = structuredClone(message, transfer ? {transfer} : undefined);
+        to.onmessage$$queue.push({data, origin: "", source: null, ports: []});
+    }
+
+    // Stop endpoints and forget the messages that are still queued for them.
+    // Leave the registry alone for now: this may run inside a message
+    // handler, while the timer loop steps through the registry.
+    function workerStop(...ends)
+    {
+        for (const o of ends) {
+            o.eb$pause = true;
+            o.onmessage$$queue.length = 0;
+        }
+        setTimeout(() => {
+            for (const o of ends) {
+                const i = mp$registry.indexOf(o);
+                if (i >= 0) mp$registry.splice(i, 1);
+            }
+        }, 0);
+    }
+
+    // Resolve the url of a script. A data: url carries its script.
+    function workerURL(url, base)
+    {
+        url = String(url);
+        return url.match(/^data:/i) ? url : resolveURL(base, url);
+    }
+
+    // Insist that a url has the origin of this document, as the standard
+    // does for the script of a worker. Compare with location, not with the
+    // base url: a base tag can point anywhere.
+    function workerSameOrigin(href)
+    {
+        const u = new URL(href);
+        if (u.protocol != location.protocol || u.host != location.host)
+            throw new DOMException(`worker script ${href} is not same origin`,
+                "SecurityError");
+    }
+
+    // Fetch the text of a worker script.
+    // URL.createObjectURL() turns a blob into a data: url, so this covers
+    // blobs too. Fetch anything else synchronously; no caller is in a hurry,
+    // the script starts from a timer.
+    // With sameOrigin set, refuse a script that a redirect took elsewhere.
+    function workerSource(href, sameOrigin)
+    {
+        const m = href.match(/^data:([^,]*),(.*)$/s);
+        if (m) {
+            const text = decodeURIComponent(m[2]);
+            if (!m[1].match(/;base64$/i)) return text;
+            return new TextDecoder().decode(Uint8Array.fromBase64(text));
+        }
+        const xhr = new XMLHttpRequest;
+        xhr.open("GET", href, false);
+        xhr.send();
+        if (xhr.status != 200)
+            throw new Error(
+                `cannot load worker script ${href}, http status ${xhr.status}`);
+        if (sameOrigin) workerSameOrigin(xhr.responseURL);
+        return xhr.responseText;
+    }
+
+    // Run a script with the worker scope in front of the window.
+    // Compile the text as the body of a function, inside a with statement.
+    // Do not eval it there instead: quickjs then calls postMessage() and
+    // its like without this. A function built from text also keeps the
+    // local names of this file away from the script.
+    // Give the script an inner function of its own. Its "use strict", if
+    // any, then opens that function, and the parser honors it. Never scan
+    // the text for the directive here: a pattern for leading comments
+    // takes exponential time on a line of slashes.
+    function workerRun(scope, src)
+    {
+        new Function("self$",
+            `with (self$) { (function() { ${src}\n}).call(self$); }`
+        ).call(scope, scope);
+    }
+
+    // The global object of a worker, as far as the script can tell.
+    class WorkerGlobalScope extends EventTarget
+    {
+        #worker; // the Worker object of the page
+        #href; // url of the script
+        #base; // base for the urls that the script names
+
+        constructor(worker, href, base, name)
+        {
+            super();
+            this.#worker = worker;
+            this.#href = href;
+            this.#base = base;
+            this.self = this.globalThis = this;
+            this.name = name;
+            this.location = new URL(href);
+            // Create the handlers here. An assignment to the bare name
+            // onmessage only reaches this object if the property exists.
+            this.onmessage = this.onmessageerror = this.onerror = null;
+            workerEndpoint(this, "WORKERSCOPE");
+            WorkerGlobalScope.forward(this);
+            // See forward(). Each worker has its own list, on top of the
+            // shared one, so that it can override a name for itself.
+            odp(this, Symbol.unscopables,
+                {value: Object.create(WorkerGlobalScope.prototype.eb$direct)});
+            // Bind the methods to this object. Code that the script runs
+            // through eval calls them as plain functions, without this.
+            for (const k of ["postMessage", "close", "importScripts",
+                "addEventListener", "removeEventListener", "dispatchEvent"])
+                odp(this, k, {value: this[k].bind(this), writable: true,
+                    configurable: true});
+        }
+
+        postMessage(message, transfer)
+        {
+            // Nothing leaves a worker that has closed.
+            if (this.eb$pause) return;
+            workerPost(this.#worker, message, transfer);
+        }
+
+        // Stop this side only. The page still receives what the worker
+        // posted before it closed.
+        close() { workerStop(this); }
+
+        importScripts(...urls)
+        {
+            for (const u of urls)
+                workerRun(this, workerSource(workerURL(u, this.#base), false));
+        }
+
+        // Load and run the script. Report a failure to the page as an error
+        // event on the Worker object; nobody else could notice it.
+        eb$start()
+        {
+            if (this.eb$pause) return; // terminated before it started
+            try {
+                workerRun(this, workerSource(this.#href, true));
+            } catch(e) {
+                alert3(`worker ${this.#href.substr(0, 60)} failed: ${e}`);
+                const ev = new Event("error");
+                ev.message = String(e && e.message || e);
+                ev.filename = this.#href;
+                ev.bubbles = ev.cancelable = false;
+                this.#worker.dispatchEvent(ev);
+            }
+        }
+
+        // Let self.setTimeout, self.crypto, self.fetch and all the rest
+        // reach the window, but hide what a worker does not have: a script
+        // tells a worker from a page by typeof window or typeof document.
+        // Do this once per window, at its first worker; most pages have none.
+        //
+        // Mind the speed of the script. Every bare name in it, such as Math,
+        // asks this object first. A getter here would more than double the
+        // time of a loop that calls Math.imul(). So list the forwarded names
+        // in Symbol.unscopables: the with statement then skips this object
+        // and takes them from the window directly. Only self.Math pays for
+        // the getter. The hidden names stay out of that list.
+        // The price: a bare assignment to such a name reaches the window.
+        //
+        // Never forward a name that the worker has itself, such as self,
+        // location or onmessage. On that list, the bare name self would
+        // mean the window of the page. The first worker is the sample for
+        // those names; every worker has the same.
+        static forward(sample)
+        {
+            const tp = this.prototype;
+            if (tp.eb$direct) return;
+            const hidden = new Set(["window", "document", "parent", "top",
+                "frames", "opener", "frameElement", "history",
+                "localStorage", "sessionStorage"]);
+            const direct = Object.create(null);
+            const names = new Set(hidden);
+            for (const k of Object.getOwnPropertyNames(window)) names.add(k);
+            for (const k of names) {
+                if (k in sample) continue;
+                const hide = hidden.has(k);
+                if (!hide) direct[k] = true;
+                odp(tp, k, {
+                    get() { return hide ? undefined : window[k]; },
+                    // An assignment through self stays in the worker, and
+                    // from then on the bare name means the new value.
+                    // self.window = self is a common line in worker scripts.
+                    set(v) {
+                        odp(this, k, {value: v, writable: true,
+                            enumerable: true, configurable: true});
+                        const mine = this[Symbol.unscopables];
+                        if (mine) mine[k] = false;
+                    },
+                    configurable: true
+                });
+            }
+            odp(tp, "eb$direct", {value: direct});
+        }
+    }
+
+    class Worker extends EventTarget
+    {
+        #scope;
+
+        constructor(url, options)
+        {
+            super();
+            if (!arguments.length)
+                throw new TypeError("Worker needs the url of a script");
+            if (options && options.type == "module")
+                throw new DOMException("module workers are not supported",
+                    "NotSupportedError");
+            const href = workerURL(url, eb$base);
+            if (!href.match(/^data:/i)) workerSameOrigin(href);
+            this.onmessage = this.onmessageerror = this.onerror = null;
+            workerEndpoint(this, "WORKER");
+            // A script from a data: url has no location to resolve against;
+            // the urls that it names are relative to the page.
+            this.#scope = new WorkerGlobalScope(this, href,
+                href.match(/^data:/i) ? eb$base : href,
+                options && options.name || "");
+            // Start the script later, as a browser does. The page can still
+            // attach its handlers; they see every message and a load error.
+            setTimeout(() => this.#scope.eb$start(), 0);
+        }
+
+        postMessage(message, transfer)
+        {
+            workerPost(this.#scope, message, transfer);
+        }
+
+        // Stop both directions at once.
+        terminate() { workerStop(this, this.#scope); }
+    }
+    swdc(Worker);
+
+})();
 
 swp("trustedTypes", function(){})
 trustedTypes.createPolicy = function(pn,po){
@@ -7620,14 +7927,15 @@ alert3(alertstring);
 var e = new IntersectionObserverEntry;
 e.target = t;
 e.isIntersecting = true; // target is visible
-e.intersectingRatio = 1.0; // the whole target is visible
+e.intersectionRatio = 1.0; // the whole target is visible
 // bounding rectangle is just the whole damn screen,
 // hope nobody ever looks at it or expects it to be real.
 e.boundingClientRect = this.root ? this.root.getBoundingClientRect() : document.getBoundingClientRect();
 // I don't even know what these are!
 e.rootBounds = e.intersectionRect = e.boundingClientRect;
 // I guess we're ready to roll
-queueMicrotask(() => this.callback([e]));
+// Pass the observer as well; a callback often calls observer.unobserve().
+queueMicrotask(() => this.callback([e], this));
 // in edbrowse the target remains visible forever, callback will never be called again.
 // We don't have to remember target or the conditions of intersection etc.
 }

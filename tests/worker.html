@@ -1,0 +1,164 @@
+<head></head><body>
+<p id=show>start</p>
+<script>
+// Exercise Worker with scripts from data: and blob urls; this needs no network.
+// The answers arrive by message, so collect them and report after a timeout.
+let msg = "ok";
+isedbrowse = navigator.userAgent.substr(0, 8) == "edbrowse";
+function check(value, label) { if(!value) msg += "|" + label; }
+function throws(callback, name, label) {
+    try { callback(); msg += "|no exception " + label; }
+    catch(e) { check(e.name == name, label + " " + e.name); }
+}
+function dataURL(src) { return "data:text/javascript," + encodeURIComponent(src); }
+const pending = new Set;
+function expect(label) { pending.add(label); return () => pending.delete(label); }
+
+try {
+check(typeof Worker == "function", "no Worker");
+throws(() => new Worker(), "TypeError", "no url");
+throws(() => new Worker("http://other.example.com/w.js"), "SecurityError",
+    "cross origin");
+if(isedbrowse) {
+// chrome has module workers
+throws(() => new Worker(dataURL(""), {type: "module"}), "NotSupportedError",
+    "module");
+}
+
+// A worker sees itself, not the page, and answers a message.
+// The handler is an assignment to a bare name, as many workers write it.
+const echo = new Worker(dataURL(`
+    var seen = 0;
+    onmessage = function(e) {
+        ++seen;
+        postMessage({back: e.data, seen: seen, trusted: e.isTrusted,
+            origin: e.origin, source: e.source,
+            win: typeof window, doc: typeof document,
+            me: self === globalThis && typeof self.document == "undefined" &&
+                typeof self.postMessage == "function" && name === "echo",
+            timer: typeof self.setTimeout, own: typeof self.onmessage});
+    }`), {name: "echo"});
+check(echo instanceof EventTarget, "not an event target");
+const echoed = expect("echo"), echoed2 = expect("echo twice");
+const sent = {a: [1, 2, {b: "c"}]};
+echo.onmessage = function(e) {
+    const d = e.data;
+    if(d.seen == 1) {
+        echoed();
+        check(JSON.stringify(d.back) == JSON.stringify(sent), "payload");
+        check(d.back !== sent, "payload not cloned");
+        check(d.trusted === true && d.origin === "" && d.source === null,
+            "event in worker");
+        check(e.isTrusted === true && e.origin === "" && e.source === null,
+            "event in page");
+        check(d.win == "undefined" && d.doc == "undefined", "page visible");
+        check(d.timer == "function", "no timers in worker");
+        check(d.me === true, "self is not the worker");
+        check(d.own == "function", "handler not on self");
+        check(e.target === echo, "target");
+    } else {
+        echoed2();
+        check(d.seen == 2 && d.back == "again", "second message");
+    }
+};
+echo.postMessage(sent);
+// Change the object after posting; the worker must get the old state.
+sent.a.push("late");
+sent.a.pop();
+echo.postMessage("again");
+check(typeof window.seen == "undefined", "worker var leaked");
+
+// A worker from a blob, with listeners on both sides, that speaks first.
+const blob = new Blob([`
+    self.addEventListener("message", (e) => self.postMessage(e.data * 2));
+    postMessage("ready");`], {type: "text/javascript"});
+const dbl = new Worker(URL.createObjectURL(blob));
+const ready = expect("blob ready"), doubled = expect("blob answer");
+dbl.addEventListener("message", (e) => {
+    if(e.data === "ready") { ready(); dbl.postMessage(21); }
+    else { doubled(); check(e.data === 42, "blob answer " + e.data); }
+});
+
+// A strict script stays strict, and a script that fails reports an error.
+const strict = new Worker(dataURL(`"use strict";
+    postMessage((function() { return this === undefined; })());`));
+const strictSeen = expect("strict");
+strict.onmessage = (e) => { strictSeen(); check(e.data === true, "not strict"); };
+const bad = new Worker(dataURL("this is not javascript"));
+const failed = expect("error event");
+bad.onerror = (e) => { failed(); check(typeof e.message == "string", "error message"); };
+bad.onmessage = () => { msg += "|message from broken worker"; };
+
+// importScripts() runs another script; share through self.
+const imp = new Worker(dataURL(`
+    importScripts(${JSON.stringify(dataURL("self.shared = 7;"))});
+    postMessage(shared);`));
+const imported = expect("import");
+imp.onmessage = (e) => { imported(); check(e.data === 7, "import " + e.data); };
+
+// Some workers run the code that the page posts, through eval.
+// Inside such code postMessage() is a plain call; it must still work.
+const runner = new Worker(dataURL(`onmessage = function(e) {
+    e.isTrusted && "" === e.origin && null === e.source && eval(e.data); }`));
+const ran = expect("eval");
+runner.onmessage = (e) => { ran(); check(e.data === "ran undefined", "eval " + e.data); };
+runner.postMessage(`postMessage("ran " + typeof window)`);
+
+// A message between ports carries the same event fields.
+const channel = new MessageChannel;
+const ported = expect("port");
+channel.port1.onmessage = (e) => {
+    ported();
+    check(e.isTrusted === true && e.origin === "" && e.source === null &&
+        Array.isArray(e.ports), "event of port");
+};
+channel.port1.start();
+channel.port2.postMessage("x");
+
+// A banner of slashes and comments before the code must not cost time.
+// An earlier version scanned it with a pattern and took minutes.
+const banner = new Worker(dataURL("/".repeat(300) + "\n" +
+    "/* a */ ".repeat(300) + "\npostMessage('banner');"));
+const bannered = expect("banner");
+banner.onmessage = (e) => { bannered(); check(e.data === "banner", "banner"); };
+
+// A worker may name itself window, and may replace a global for itself.
+// The bare name then means the new value, in this worker only.
+const own = new Worker(dataURL(`"use strict";
+    self.window = self;
+    const before = typeof setTimeout;
+    self.setTimeout = "mine";
+    postMessage([window === self, before, setTimeout, typeof self.clearTimeout]);`));
+const owned = expect("override");
+own.onmessage = (e) => {
+    owned();
+    check(e.data.join() == "true,function,mine,function", "override " + e.data);
+    check(typeof setTimeout == "function", "page lost setTimeout");
+};
+
+// After terminate() no message goes either way; close() does the same.
+const dead = new Worker(dataURL(`onmessage = () => postMessage("alive");`));
+dead.onmessage = () => { msg += "|message after terminate"; };
+dead.postMessage(1);
+dead.terminate();
+dead.postMessage(2);
+const closer = new Worker(dataURL(`postMessage("one"); close(); postMessage("two");`));
+const closed = expect("close");
+/* This worker issues message(one), close, message(two).
+In our world, the second message doesn't even post.
+eb$pause is set to true and that blocks the second message.
+This seems corect - but chrome posts and then receives the second message,
+even after close. I don't understand that and I'm not going to emulate it.
+I simply allow for it. */
+closer.onmessage = isedbrowse ?
+(e) => { closed(); check(e.data === "one", "message after close"); }
+:
+(e) => { closed(); check(e.data === "one" || e.data === "two", "message after close"); };
+} catch(e) { msg += "|exception " + e; }
+
+setTimeout(() => {
+    for(const label of pending) msg += "|missing " + label;
+    document.getElementById("show").textContent = msg;
+}, 1000);
+</script>
+</body>

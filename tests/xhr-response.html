@@ -1,0 +1,57 @@
+<head></head><body>
+<p id=show>start</p>
+<script>
+// Feed parseResponse() the string that the C side builds for an xhr:
+// success, http code, url, headers and body, separated by blank lines.
+// This needs no network. It only runs in edbrowse, where $entire exists.
+try {
+let msg = "ok";
+function check(value, label) { if(!value) msg += "|" + label; }
+function reply(headers, body) {
+    const x = new XMLHttpRequest;
+    x.$entire = "1\r\n\r\n200\r\n\r\nhttp://example.com/a#frag\r\n\r\n" +
+        headers + body;
+    x.parseResponse();
+    return x;
+}
+
+// The body contains blank lines of its own, as multipart data or a
+// header-like payload would. Keep all of it.
+const body = "first\r\n\r\nsecond\r\n\r\n\r\nthird";
+x = reply("HTTP/2 200 \r\nContent-Type: text/plain; charset=UTF-8\r\n" +
+    "X-Test: a: b\r\n\r\n", body);
+check(x.responseText === body, "body truncated");
+check(x.response === body, "response differs");
+check(x.status === 200, "status");
+check(x.readyState === 4, "ready state");
+check(x.responseURL === "http://example.com/a", "url");
+check(x.getResponseHeader("content-type") === "text/plain; charset=UTF-8",
+    "content type");
+check(x.getResponseHeader("x-test") === "a: b", "colon in value");
+check(x.responseXML === null, "text parsed as xml");
+
+// A reply without body.
+x = reply("HTTP/2 204 \r\nContent-Type: text/plain\r\n\r\n", "");
+check(x.responseText === "", "empty body");
+check(x.getResponseHeader("content-type") === "text/plain",
+    "content type without body");
+
+// The async path strips trailing white space, which takes the blank line
+// after the headers with it.
+x = reply("HTTP/2 204 \r\nContent-Type: text/plain", "");
+check(x.responseText === "", "trimmed reply");
+check(x.getResponseHeader("content-type") === "text/plain",
+    "content type of trimmed reply");
+
+x = reply("HTTP/2 200 \r\nContent-Type: text/xml\r\n\r\n", "<a>b</a>");
+check(x.responseXML, "xml not parsed");
+// in xml, nodeName not converted to upper case.
+check(x.responseXML.firstChild.nodeName == 'a', "xml nodeName not a");
+check(x.responseXML.firstChild.firstChild.data == 'b', "xml text not b");
+
+show.textContent = msg;
+} catch(e) {
+show.textContent = "exception " + e;
+}
+</script>
+</body>

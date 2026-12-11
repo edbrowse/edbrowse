@@ -198,6 +198,7 @@ struct i_get {
     bool pg_ok; // watch for plugins
     bool playonly; // only player plugins
     bool csp; // content supresses plugins
+    bool interim; // inside the header block of a 1xx reply
     bool headrequest;
     bool is_http;
     bool cacheable;
