@@ -1576,7 +1576,7 @@ past_html_events:
 bool htmlTest(void)
 {
     int j, ln;
-    char look[12];
+    char look[20];
     for (ln = 1; ln <= cw->dol; ++ln) {
         pst line = fetchLine(ln, -1);
         char *p = (char *)line;
@@ -1599,13 +1599,13 @@ contains \n */
         if (memEqualCI(p + 1, "!if", 3)) return true;
 // If it starts with <tag, for any tag we recognize,
 // we'll call it good.
-        for (j = 1; j < 10 && j < plen; ++j) {
+        for (j = 1; j < sizeof(look) && j < plen; ++j) {
             if (!isalnumByte(p[j])) break;
             look[j - 1] = p[j];
         }
         look[j - 1] = 0;
         if (j > 1 &&
-        (p[j] == '>' || p[j] == '/' || isspaceByte(p[j]))) {
+          (p[j] == '>' || p[j] == '/' || isspaceByte(p[j]))) {
             // something we recognize?
             if(name2tagInfo(look)) return true;
         }
