@@ -7738,6 +7738,7 @@ a page cannot see or replace the helpers.
             // Bind the methods to this object. Code that the script runs
             // through eval calls them as plain functions, without this.
             for (const k of ["postMessage", "close", "importScripts",
+                "setTimeout", "setInterval",
                 "addEventListener", "removeEventListener", "dispatchEvent"])
                 odp(this, k, {value: this[k].bind(this), writable: true,
                     configurable: true});
@@ -7758,6 +7759,30 @@ a page cannot see or replace the helpers.
         {
             for (const u of urls)
                 workerRun(this, workerSource(workerURL(u, this.#base), false));
+        }
+
+        // Set a timer for the script, a single shot or an interval.
+        // Do not pass the handler on to the timer of the window as it is.
+        // The standard calls it with the worker as this, and runs a
+        // handler that is a string as a script of the worker.
+        // The timers of a worker end with it; in a browser they die with
+        // its thread. So wrap the handler, and run it only while the
+        // worker lives.
+        #timer(set, handler, ms, args)
+        {
+            const f = typeof handler == "function" ? handler :
+                () => workerRun(this, String(handler));
+            return set(() => { if (!this.eb$pause) f.apply(this, args); }, ms);
+        }
+
+        setTimeout(handler, ms, ...args)
+        {
+            return this.#timer(setTimeout, handler, ms, args);
+        }
+
+        setInterval(handler, ms, ...args)
+        {
+            return this.#timer(setInterval, handler, ms, args);
         }
 
         // Load and run the script. Report a failure to the page as an error

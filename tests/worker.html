@@ -136,6 +136,20 @@ own.onmessage = (e) => {
     check(typeof setTimeout == "function", "page lost setTimeout");
 };
 
+// A worker has timers of its own. The handler runs with the worker as this
+// and gets its arguments; a handler that is a string runs as a script of
+// the worker.
+const timed = new Worker(dataURL(`
+    setTimeout(function(a, b) {
+        postMessage([this === self, a, b].join()); }, 0, "x", "y");
+    setTimeout("postMessage('text ' + typeof window)", 0);`));
+const timedSeen = expect("timer"), textSeen = expect("text timer");
+timed.onmessage = (e) => {
+    if(e.data == "true,x,y") timedSeen();
+    else if(e.data == "text undefined") textSeen();
+    else msg += "|timer " + e.data;
+};
+
 // After terminate() no message goes either way; close() does the same.
 const dead = new Worker(dataURL(`onmessage = () => postMessage("alive");`));
 dead.onmessage = () => { msg += "|message after terminate"; };
