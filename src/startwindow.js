@@ -7600,6 +7600,9 @@ A top level var or function stays local to its script: importScripts()
 only shares what the imported script assigns to self.
 An exception in a handler of the worker goes to the debug log; the page
 gets an error event only when the script fails to load or to start.
+A worker that ends stops its timers and its messages, but not its network
+requests. Such a request still completes and its handlers run; they can
+no longer post to the page.
 Module workers are not supported.
 
 Wrap all of this in a function. Only Worker becomes a property of window;
@@ -7618,7 +7621,9 @@ a page cannot see or replace the helpers.
         odp(o, "eb$pause", {value: false, writable: true});
         // The debug output prints this name, and so does uptrace.
         odp(o, "nodeName", {value: nodeName});
-        odp(o, "onmessage$$running", {value: mw$.onmessage$$running});
+        // The scope of a worker has a method of its own for this.
+        if (!o.onmessage$$running)
+            odp(o, "onmessage$$running", {value: mw$.onmessage$$running});
         mp$registry.push(o);
     }
     workerEndpoint.seqno = 0;
@@ -7636,20 +7641,21 @@ a page cannot see or replace the helpers.
         to.onmessage$$queue.push({data, origin: "", source: null, ports: []});
     }
 
-    // Stop endpoints and forget the messages that are still queued for them.
-    // Leave the registry alone for now: this may run inside a message
-    // handler, while the timer loop steps through the registry.
-    function workerStop(...ends)
+    // Stop an endpoint: it accepts no message any more, and the messages
+    // that are still queued for it are gone.
+    function workerStop(o)
     {
-        for (const o of ends) {
-            o.eb$pause = true;
-            o.onmessage$$queue.length = 0;
-        }
+        o.eb$pause = true;
+        o.onmessage$$queue.length = 0;
+    }
+
+    // Take an endpoint out of the registry. Do it from a timer: the caller
+    // may run while the timer loop steps through the registry.
+    function workerForget(o)
+    {
         setTimeout(() => {
-            for (const o of ends) {
-                const i = mp$registry.indexOf(o);
-                if (i >= 0) mp$registry.splice(i, 1);
-            }
+            const i = mp$registry.indexOf(o);
+            if (i >= 0) mp$registry.splice(i, 1);
         }, 0);
     }
 
@@ -7716,6 +7722,12 @@ a page cannot see or replace the helpers.
         #worker; // the Worker object of the page
         #href; // url of the script
         #base; // base for the urls that the script names
+        // A worker ends in two steps, see close().
+        #closing = false; // no task of the script starts any more
+        #sealed = false; // no message leaves any more
+        // Ids of the timers that the script has set; null once they are
+        // cleared for good.
+        #timers = new Set;
 
         constructor(worker, href, base, name)
         {
@@ -7738,7 +7750,7 @@ a page cannot see or replace the helpers.
             // Bind the methods to this object. Code that the script runs
             // through eval calls them as plain functions, without this.
             for (const k of ["postMessage", "close", "importScripts",
-                "setTimeout", "setInterval",
+                "setTimeout", "setInterval", "clearTimeout", "clearInterval",
                 "addEventListener", "removeEventListener", "dispatchEvent"])
                 odp(this, k, {value: this[k].bind(this), writable: true,
                     configurable: true});
@@ -7746,14 +7758,45 @@ a page cannot see or replace the helpers.
 
         postMessage(message, transfer)
         {
-            // Nothing leaves a worker that has closed.
-            if (this.eb$pause) return;
+            if (this.#sealed) return;
             workerPost(this.#worker, message, transfer);
         }
 
-        // Stop this side only. The page still receives what the worker
-        // posted before it closed.
-        close() { workerStop(this); }
+        // End this worker from inside, as the standard describes it.
+        // No further task starts: no message comes in and no timer fires.
+        // The task that runs goes on to its end, and so do the promise
+        // reactions that it leaves behind. What they post still reaches
+        // the page. Chrome and Firefox do the same.
+        close() { this.eb$stop(false); }
+
+        // Stop the tasks of this worker. With seal set, also stop its
+        // messages to the page at once; terminate() asks for that.
+        eb$stop(seal)
+        {
+            this.#closing = true;
+            if (seal) this.#sealed = true;
+            workerStop(this);
+        }
+
+        // The timer loop calls this to deliver the messages that wait.
+        // It does so only in a round where it found no pending job to run,
+        // see runTimer() in html.c. So the first call after close() proves
+        // that the last task of the worker and its promise reactions are
+        // through. Finish the worker then: let nothing out any more, clear
+        // its timers and take it out of the registry.
+        // Never clear the timers inside close(). The script may call
+        // close() from a timer, while html.c steps through its list of
+        // timers, and clearing a timer frees its entry in that list.
+        onmessage$$running()
+        {
+            if (!this.#closing) return mw$.onmessage$$running.call(this);
+            if (!this.#timers) return false;
+            this.#sealed = true;
+            for (const id of this.#timers) clearTimeout(id);
+            this.#timers = null;
+            workerForget(this);
+            return false;
+        }
 
         importScripts(...urls)
         {
@@ -7767,29 +7810,55 @@ a page cannot see or replace the helpers.
         // handler that is a string as a script of the worker.
         // The timers of a worker end with it; in a browser they die with
         // its thread. So wrap the handler, and run it only while the
-        // worker lives.
-        #timer(set, handler, ms, args)
+        // worker lives. Record the id, to clear the timer when the worker
+        // has ended.
+        #timer(repeat, handler, ms, args)
         {
+            // A worker that ends sets no timer. Still return an id that
+            // belongs to no other timer, as Firefox does.
+            if (this.#closing) {
+                const unused = setTimeout(eb$voidfunction, 0);
+                clearTimeout(unused);
+                return unused;
+            }
             const f = typeof handler == "function" ? handler :
                 () => workerRun(this, String(handler));
-            return set(() => { if (!this.eb$pause) f.apply(this, args); }, ms);
+            const id = (repeat ? setInterval : setTimeout)(() => {
+                if (this.#closing) return;
+                if (!repeat) this.#timers.delete(id);
+                f.apply(this, args);
+            }, ms);
+            this.#timers.add(id);
+            return id;
         }
 
         setTimeout(handler, ms, ...args)
         {
-            return this.#timer(setTimeout, handler, ms, args);
+            return this.#timer(false, handler, ms, args);
         }
 
         setInterval(handler, ms, ...args)
         {
-            return this.#timer(setInterval, handler, ms, args);
+            return this.#timer(true, handler, ms, args);
         }
+
+        // One list holds timeouts and intervals, so one function clears
+        // both. The two methods do not call each other: a script may
+        // replace either of them.
+        #clear(id)
+        {
+            this.#timers?.delete(id);
+            clearTimeout(id);
+        }
+
+        clearTimeout(id) { this.#clear(id); }
+        clearInterval(id) { this.#clear(id); }
 
         // Load and run the script. Report a failure to the page as an error
         // event on the Worker object; nobody else could notice it.
         eb$start()
         {
-            if (this.eb$pause) return; // terminated before it started
+            if (this.#closing) return; // terminated before it started
             try {
                 workerRun(this, workerSource(this.#href, true));
             } catch(e) {
@@ -7882,8 +7951,15 @@ a page cannot see or replace the helpers.
             workerPost(this.#scope, message, transfer);
         }
 
-        // Stop both directions at once.
-        terminate() { workerStop(this, this.#scope); }
+        // End the worker from outside: stop both directions at once.
+        // This also drops what the worker has posted and the page has not
+        // handled yet, as the standard says.
+        terminate()
+        {
+            this.#scope.eb$stop(true);
+            workerStop(this);
+            workerForget(this);
+        }
     }
     swdc(Worker);
 

@@ -150,24 +150,45 @@ timed.onmessage = (e) => {
     else msg += "|timer " + e.data;
 };
 
-// After terminate() no message goes either way; close() does the same.
+// After terminate() no message goes either way.
 const dead = new Worker(dataURL(`onmessage = () => postMessage("alive");`));
 dead.onmessage = () => { msg += "|message after terminate"; };
 dead.postMessage(1);
 dead.terminate();
 dead.postMessage(2);
-const closer = new Worker(dataURL(`postMessage("one"); close(); postMessage("two");`));
-const closed = expect("close");
-/* This worker issues message(one), close, message(two).
-In our world, the second message doesn't even post.
-eb$pause is set to true and that blocks the second message.
-This seems corect - but chrome posts and then receives the second message,
-even after close. I don't understand that and I'm not going to emulate it.
-I simply allow for it. */
-closer.onmessage = isedbrowse ?
-(e) => { closed(); check(e.data === "one", "message after close"); }
-:
-(e) => { closed(); check(e.data === "one" || e.data === "two", "message after close"); };
+// terminate() also ends the timers of a worker that runs.
+// Chain single timers; an interval would end the tmwait of the test runner.
+const ticker = new Worker(dataURL(`
+    function tick() { postMessage("tick"); setTimeout(tick, 20); }
+    tick();`));
+const ticked = expect("tick");
+let ticks = 0;
+ticker.onmessage = () => {
+    ticked();
+    if(++ticks == 1) ticker.terminate();
+    else msg += "|tick after terminate";
+};
+
+// close() ends a worker from inside, once the task that runs is through.
+// That task and its promise reactions still post: one, two, three.
+// No timer fires, whether set before close() or after it, and no message
+// gets in, whether posted before the worker starts or later.
+// The standard says so, and the web platform tests in
+// workers/interfaces/WorkerGlobalScope/close/ check it.
+const closer = new Worker(dataURL(`
+    onmessage = () => postMessage("heard");
+    setTimeout(() => postMessage("timer before"), 0);
+    postMessage("one");
+    close();
+    postMessage("two");
+    setTimeout(() => postMessage("timer after"), 0);
+    Promise.resolve().then(() => postMessage("three"));`));
+const closed = [];
+closer.onmessage = (e) => closed.push(e.data);
+closer.postMessage("early");
+setTimeout(() => closer.postMessage("late"), 500);
+// Judge shortly before the report below.
+setTimeout(() => check(closed.join() == "one,two,three", "close " + closed), 900);
 } catch(e) { msg += "|exception " + e; }
 
 setTimeout(() => {
