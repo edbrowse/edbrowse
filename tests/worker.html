@@ -189,6 +189,42 @@ closer.postMessage("early");
 setTimeout(() => closer.postMessage("late"), 500);
 // Judge shortly before the report below.
 setTimeout(() => check(closed.join() == "one,two,three", "close " + closed), 900);
+
+// The reply to a request of a worker is a task of that worker. After
+// close(), no handler of such a reply runs and no promise of fetch()
+// settles. A synchronous request still delivers: its reply arrives inside
+// send(). The script keeps its requests off the network and feeds them a
+// reply, as xhr-response.html does, so this runs in edbrowse only.
+// The script replaces send() in the xhr class of the worker. The class
+// of the page must stay as it is.
+if(isedbrowse) {
+const pageSend = XMLHttpRequest.prototype.send;
+const requester = new Worker(dataURL(`
+    const reply = "1\\r\\n\\r\\n200\\r\\n\\r\\nhttp://example.com/\\r\\n\\r\\n" +
+        "Content-Type: text/plain\\r\\n\\r\\nbody";
+    const sent = [];
+    XMLHttpRequest.prototype.send = function() { sent.push(this); };
+    function arrive(x) { x.$entire = reply; x.parseResponse(); }
+    function request(label, sync) {
+        const x = new XMLHttpRequest;
+        x.open("GET", "http://example.com/", !sync);
+        x.onload = () => postMessage(label);
+        x.send();
+    }
+    request("xhr early"); request("xhr late"); request("xhr sync", true);
+    fetch("http://example.com/").then(() => postMessage("fetch early"));
+    fetch("http://example.com/").then(() => postMessage("fetch late"));
+    arrive(sent[0]); arrive(sent[3]);
+    close();
+    arrive(sent[1]); arrive(sent[2]); arrive(sent[4]);`));
+const requested = [];
+requester.onmessage = (e) => requested.push(e.data);
+setTimeout(() => {
+    check(requested.join() == "xhr early,xhr sync,fetch early",
+        "requests " + requested);
+    check(XMLHttpRequest.prototype.send === pageSend, "page lost xhr send");
+}, 900);
+}
 } catch(e) { msg += "|exception " + e; }
 
 setTimeout(() => {

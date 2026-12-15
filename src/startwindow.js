@@ -7195,7 +7195,9 @@ return doc;
 for(let f of ["alert", "showarg", "showarglist"])
     swpc(f, mw$[f]);
 
-this.fetch = function(input, init)
+// fetch() on top of xhr. The xhr class is a parameter: a worker passes
+// its own, which drops the replies that arrive after the worker has ended.
+swp("eb$fetch", function(XHR, input, init)
 {
     return new Promise(function(resolve, reject)
     {
@@ -7203,7 +7205,7 @@ this.fetch = function(input, init)
         if (request.signal && request.signal.aborted)
             return reject(new DOMException('Aborted', 'AbortError'));
 
-        const xhr = new XMLHttpRequest();
+        const xhr = new XHR();
 
         function abortXhr() { xhr.abort(); }
 
@@ -7299,6 +7301,10 @@ this.fetch = function(input, init)
 
         xhr.send(request[Symbol.for("FetchHelper.make$options")]().body);
     });
+});
+this.fetch = function(input, init)
+{
+    return eb$fetch(XMLHttpRequest, input, init);
 }
 sfts(fetch);
 odp(this, "fetch", {enumerable: false, writable: true, configurable: true});
@@ -7594,15 +7600,16 @@ The script blocks the page while it runs.
 It shares the built-in objects, such as Array.prototype, with the page.
 An assignment to a bare name lands on window, not on self, unless the
 script declares the name or self holds it. This includes the forwarded
-globals: fetch = f replaces the fetch of the page, self.fetch = f only
-that of the worker.
+globals: URL = f replaces the URL of the page, self.URL = f only that of
+the worker.
 A top level var or function stays local to its script: importScripts()
 only shares what the imported script assigns to self.
 An exception in a handler of the worker goes to the debug log; the page
 gets an error event only when the script fails to load or to start.
-A worker that ends stops its timers and its messages, but not its network
-requests. Such a request still completes and its handlers run; they can
-no longer post to the page.
+A worker that ends stops its timers, its messages and the replies to its
+requests. A request that is under way still completes its transfer; only
+the reply is dropped. The ports and the workers that the script created
+live on.
 Module workers are not supported.
 
 Wrap all of this in a function. Only Worker becomes a property of window;
@@ -7610,6 +7617,10 @@ a page cannot see or replace the helpers.
 *********************************************************************/
 
 (function() {
+
+    // The xhr class of the window, as edbrowse defines it. Take it now:
+    // a page may replace the global later.
+    const PageXHR = XMLHttpRequest;
 
     // Make o an endpoint of a message queue, as a MessagePort is.
     // Register it, so that the timer loop finds its pending messages.
@@ -7728,6 +7739,7 @@ a page cannot see or replace the helpers.
         // Ids of the timers that the script has set; null once they are
         // cleared for good.
         #timers = new Set;
+        #XHR; // the xhr class of this worker, see the constructor
 
         constructor(worker, href, base, name)
         {
@@ -7742,6 +7754,23 @@ a page cannot see or replace the helpers.
             // onmessage only reaches this object if the property exists.
             this.onmessage = this.onmessageerror = this.onerror = null;
             workerEndpoint(this, "WORKERSCOPE");
+            // Give the worker an xhr class of its own. The reply to a
+            // request is a task of the worker: once the worker is closing,
+            // drop the reply and run no handler, as a browser does.
+            // A synchronous request is different. Its reply arrives
+            // inside send(), within the task that runs, so it still
+            // works after close(). importScripts() relies on that.
+            // Define the class before forward() looks at this object:
+            // forward() leaves the names alone that the worker has itself.
+            const scope = this;
+            this.#XHR = this.XMLHttpRequest =
+                class XMLHttpRequest extends PageXHR {
+                    parseResponse()
+                    {
+                        if (this.async && scope.#closing) return;
+                        super.parseResponse();
+                    }
+                };
             WorkerGlobalScope.forward(this);
             // See forward(). Each worker has its own list, on top of the
             // shared one, so that it can override a name for itself.
@@ -7750,6 +7779,7 @@ a page cannot see or replace the helpers.
             // Bind the methods to this object. Code that the script runs
             // through eval calls them as plain functions, without this.
             for (const k of ["postMessage", "close", "importScripts",
+                "fetch",
                 "setTimeout", "setInterval", "clearTimeout", "clearInterval",
                 "addEventListener", "removeEventListener", "dispatchEvent"])
                 odp(this, k, {value: this[k].bind(this), writable: true,
@@ -7797,6 +7827,10 @@ a page cannot see or replace the helpers.
             workerForget(this);
             return false;
         }
+
+        // fetch() with the xhr class of this worker. Its promise never
+        // settles once the worker has ended, as in a browser.
+        fetch(input, init) { return eb$fetch(this.#XHR, input, init); }
 
         importScripts(...urls)
         {
