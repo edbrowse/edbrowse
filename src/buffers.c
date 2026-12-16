@@ -74,6 +74,7 @@ static char icmd;		/* input command, usually the same as cmd */
 static bool promptOn;		/* show prompt */
 static char *promptString;
 static bool uriEncoded;
+static char *last_rl; // allocated by readline or standard input handling
 
 /*********************************************************************
 If a rendered line contains a hyperlink, the link is indicated
@@ -277,13 +278,12 @@ void printDot(void)
 // Print the promptString if the string argument is NULL.
 void printPrompt(void)
 {
-	if (promptOn && promptString && isInteractive) {
-		char *vps; // variable prompt string
-		varExpand(promptString, &vps);
-		printf("%s", vps ? vps : promptString);
-		fflush(stdout);
-		nzFree(vps);
-	}
+    if (inputReadLine || !(promptOn && promptString && isInteractive)) return;
+    char *vps; // variable prompt string
+    varExpand(promptString, &vps);
+    printf("%s", vps ? vps : promptString);
+    fflush(stdout);
+    nzFree(vps);
 }
 
 // These commands pass through jdb and on to normal edbrowse processing.
@@ -403,6 +403,13 @@ void initializeReadline(void)
 		histcontrol |= 3;
 }
 
+// Callback called if we're using readline; simply put the line where we know
+// how to find it
+static void readlineCb(char *line)
+{
+    last_rl = line;
+}
+
 /*********************************************************************
 Get a line from standard in.  Need not be a terminal.
 This routine returns the line in a string, which is allocated,
@@ -442,7 +449,8 @@ pst inputLine(const bool textEntry)
     static char line[MAXTTYLINE];
     int i, j, len;
     uchar c, d, e;
-    static char *last_rl, *s;
+    static char *s;
+    static bool readline_handling;
     int delay_sec, delay_ms;
 
 top:
@@ -470,77 +478,21 @@ top:
 
         tv.tv_sec = delay_sec;
         tv.tv_usec = delay_ms * 1000;
-
-/*********************************************************************
-This will take some explaining.
-There is a surprising interaction between readline() and javascript timers.
-It is not a problem in cooked mode, i.e., with readline turned off.
-Watch what happens in cooked mode.
-select() waits for input, and also has a timeout for the next timer.
-select() returns which ever happens first.
-The input is the line that the tty device driver gathers,
-after you typed it in and hit return.
-Until you hit return, the device driver is managing everything,
-echo, backspace, etc.
-edbrowse is free to respond to a timer, if it is ready to run before you have
-finished typing your line.
-Think of the tty, and your input, as a separate thread.
-All good, but turn readline on and see what happens.
-When readline is running, and gathering input, it puts the tty in raw mode.
-It responds to each character, and can complete words or lines based on earlier
-input, and other such magic.
-But readline is not in control when we are waiting in select,
-and we are waiting in select whenever there is a timer pending,
-and thanks to promise polling and interframe messages and such,
-there is always a timer pending, thus we are always in select.
-The tty is in cooked mode, and readline is not doing its job.
-Finally, with none of the readline features working, and in frustration,
-you hit return, just to enter something.
-That completes the line and the tty passes it to edbrowse.
-select sees input, and responds.
-Since we are in readline mode, it calls readline().
-readline puts the tty in raw mode, but no matter, the keystrokes are already
-queued up; they come pouring in as though you typed them in just now.
-readline re-echos the keystrokes, which were already echoed in cooked mode,
-so you see your input line twice.
-Plus, you don't get to use the readline interactive features,
-which is why you turned on readline mode in the first place.
-Ok, here is how I work around it.
-    if(inputReadLine) ttyRaw();
-    select();
-    if(inputReadLine) ttyCooked();
-So what does that do?
-The first character you type passes to edbrowse, since the tty is raw.
-This triggers select, and we are headed down the input path.
-We call readline, and it is in control.
-It puts the tty back into raw mode,
-and responds in the usual way as you enter your line of input.
-While you are doing this, timers do not run, promise jobs do not run,
-all of edbrowse stops.
-I don't think this is a terrible thing, and some might say it's a good thing.
-Once you complete your line,
-readline passes it back to edbrowse, which acts upon it in the usual way.
-At this point, timers and pending jobs resume.
-Back around to top, tty back into raw mode, wait for the next timer
-or the first keystroke, and repeat.
-There - 50 lines of comments to explain 2 lines of code.
--
-Now, here is a followup from the future.
-I said it was no problem if all the javascript timers stopped while we were
-in readline, but then I implemented the irc client, which receives pings from
-the server, and must pong back in a timely fashion.
-If you are stuck in readline for 2 minutes composing your thoughts,
-pong does not go back, and the irc connection drops.
-There is a work around for this, which is documented in isup.c.
-thus the call to ircReadlineControl().
-*********************************************************************/
-
         memset(&channels, 0, sizeof(channels));
         FD_SET(0, &channels);
-        if(inputReadLine) ttyRaw(1, 0, false);
+        if(inputReadLine && !readline_handling) {
+            if(promptOn && promptString && !textEntry) {
+                char *vps; // variable prompt string
+                varExpand(promptString, &vps);
+                rl_callback_handler_install(
+                    vps ? vps : promptString,
+                    readlineCb);
+                nzFree(vps);
+            }
+            else rl_callback_handler_install("", readlineCb);
+            readline_handling = true;
+        }
         rc = select(1, &channels, 0, 0, &tv);
-        if(inputReadLine) ttyRestoreSettings();
-
         if (rc < 0)
             goto interrupt;
         if (rc == 0) {    /* timeout */
@@ -581,25 +533,20 @@ thus the call to ircReadlineControl().
     }
 
     if (inputReadLine && isInteractive) {
-        ircReadlineControl();
-        if(promptOn && promptString && !textEntry) {
-            char *vps; // variable prompt string
-            varExpand(promptString, &vps);
-            printf("\r");
-            last_rl = readline(vps ? vps : promptString);
-            nzFree(vps);
-        } else {
-            last_rl = readline("");
-        }
-        ircReadlineRelease();
-        if (last_rl != NULL && *last_rl &&
-        (!(histcontrol&1) || *last_rl != ' ')) {
-            if(!(histcontrol&2)) {
-                add_history(last_rl);
-            } else {
-                HIST_ENTRY *last_history_entry = history_get(history_length);
-                if (last_history_entry == NULL || strcmp(last_rl, last_history_entry->line))
+        rl_callback_read_char();
+        if (last_rl) {
+            // Remove the handler in case we're going to switch out of readline
+            rl_callback_handler_remove();
+            readline_handling = false;
+            if (*last_rl &&
+            (!(histcontrol&1) || *last_rl != ' ')) {
+                if(!(histcontrol&2)) {
                     add_history(last_rl);
+                } else {
+                    HIST_ENTRY *last_history_entry = history_get(history_length);
+                    if (last_history_entry == NULL || strcmp(last_rl, last_history_entry->line))
+                        add_history(last_rl);
+                }
             }
         }
         s = last_rl;
@@ -635,9 +582,10 @@ tty_complete:
             s = line;
     }
 
+// If we're reading by character for readline we don't have a string yet
     if (!s) {
 interrupt:
-        if (intFlag)
+        if (intFlag || readline_handling)
             goto top;
         i_puts(MSG_EndFile);
         ebClose(1);
