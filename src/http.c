@@ -13,6 +13,7 @@ char *serverData;
 long long serverDataLen;
 CURL *global_http_handle;
 CURLSH *global_share_handle;
+CURLM *global_multi_handle;
 bool pluginsOn = true;
 bool down_bg;			// download in background
 bool down_jsbg = true;		// download js in background
@@ -60,6 +61,8 @@ void eb_curl_global_init(void)
 // Initialize the global handle, to manage the cookie space.
     global_share_handle = curl_share_init();
     if (global_share_handle == NULL) goto libcurl_init_fail;
+    global_multi_handle = curl_multi_init();
+    if (global_multi_handle == NULL) goto libcurl_init_fail;
 
     curl_share_setopt(global_share_handle, CURLSHOPT_LOCKFUNC, lock_share);
     curl_share_setopt(global_share_handle, CURLSHOPT_UNLOCKFUNC, unlock_share);
@@ -94,6 +97,11 @@ void eb_curl_global_cleanup(void)
 {
     int i;
     curl_easy_cleanup(global_http_handle);
+    global_http_handle = NULL;
+    curl_share_cleanup(global_share_handle);
+    global_share_handle = NULL;
+    curl_multi_cleanup(global_multi_handle);
+    global_multi_handle = NULL;
     curl_global_cleanup();
     for(i = 0; i < CURL_LOCK_DATA_LAST; ++i) pthread_mutex_destroy(&mutexes[i]);
 }
