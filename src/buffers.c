@@ -439,37 +439,37 @@ It is generally 20 seconds after the last render.
 
 pst inputLine(const bool textEntry)
 {
-	static char line[MAXTTYLINE];
-	int i, j, len;
-	uchar c, d, e;
-	static char *last_rl, *s;
-	int delay_sec, delay_ms;
+    static char line[MAXTTYLINE];
+    int i, j, len;
+    uchar c, d, e;
+    static char *last_rl, *s;
+    int delay_sec, delay_ms;
 
 top:
-	intFlag = false;
-	inInput = true;
-	intStart = 0;
-	nzFree0(last_rl);
-	s = 0;
+    intFlag = false;
+    inInput = true;
+    intStart = 0;
+    nzFree0(last_rl);
+    s = 0;
 
-	if (timerWait(&delay_sec, &delay_ms)) {
+    if (timerWait(&delay_sec, &delay_ms)) {
 /* timers are pending, use select to wait on input or run the first timer. */
-		fd_set channels;
-		int rc;
-		struct timeval tv;
+        fd_set channels;
+        int rc;
+        struct timeval tv;
 
 /* a false timer will fire when time to rerender */
-		if (cw->mustrender) {
-			time_t now;
-			time(&now);
-			if (now >= cw->nextrender) {
-				jSyncup(true, 0);
-				rerender(0);
-			}
-		}
+        if (cw->mustrender) {
+            time_t now;
+            time(&now);
+            if (now >= cw->nextrender) {
+                jSyncup(true, 0);
+                rerender(0);
+            }
+        }
 
-		tv.tv_sec = delay_sec;
-		tv.tv_usec = delay_ms * 1000;
+        tv.tv_sec = delay_sec;
+        tv.tv_usec = delay_ms * 1000;
 
 /*********************************************************************
 This will take some explaining.
@@ -506,9 +506,9 @@ so you see your input line twice.
 Plus, you don't get to use the readline interactive features,
 which is why you turned on readline mode in the first place.
 Ok, here is how I work around it.
-	if(inputReadLine) ttyRaw();
-	select();
-	if(inputReadLine) ttyCooked();
+    if(inputReadLine) ttyRaw();
+    select();
+    if(inputReadLine) ttyCooked();
 So what does that do?
 The first character you type passes to edbrowse, since the tty is raw.
 This triggers select, and we are headed down the input path.
@@ -535,237 +535,237 @@ There is a work around for this, which is documented in isup.c.
 thus the call to ircReadlineControl().
 *********************************************************************/
 
-		memset(&channels, 0, sizeof(channels));
-		FD_SET(0, &channels);
-		if(inputReadLine) ttyRaw(1, 0, false);
-		rc = select(1, &channels, 0, 0, &tv);
-		if(inputReadLine) ttyRestoreSettings();
+        memset(&channels, 0, sizeof(channels));
+        FD_SET(0, &channels);
+        if(inputReadLine) ttyRaw(1, 0, false);
+        rc = select(1, &channels, 0, 0, &tv);
+        if(inputReadLine) ttyRestoreSettings();
 
-		if (rc < 0)
-			goto interrupt;
-		if (rc == 0) {	/* timeout */
-			inInput = false;
-			runTimer();
-			inInput = true;
-			intFlag = false;
+        if (rc < 0)
+            goto interrupt;
+        if (rc == 0) {    /* timeout */
+            inInput = false;
+            runTimer();
+            inInput = true;
+            intFlag = false;
 
 // in case a timer set document.location to a new page, or opens a new window
-			if (newlocation) {
-				debugPrint(2, "redirect %s", newlocation);
-				if (newloc_f->owner != cw) {
+            if (newlocation) {
+                debugPrint(2, "redirect %s", newlocation);
+                if (newloc_f->owner != cw) {
 // background window; we shouldn't even be here!
-					printf((newloc_r ?
-						"redirection of a background window to %s is not implemented\n"
-						:
-						"background window opening %s is not implemented\n"),
-					       newlocation);
-					nzFree0(newlocation);
-				} else {
-					s = allocMem(strlen(newlocation) + 8);
-					sprintf(s, "%sb %s\n",
-						(newloc_r ? "ReF@" : ""),
-						newlocation);
-					nzFree0(newlocation);
+                    printf((newloc_r ?
+                        "redirection of a background window to %s is not implemented\n"
+                        :
+                        "background window opening %s is not implemented\n"),
+                           newlocation);
+                    nzFree0(newlocation);
+                } else {
+                    s = allocMem(strlen(newlocation) + 8);
+                    sprintf(s, "%sb %s\n",
+                        (newloc_r ? "ReF@" : ""),
+                        newlocation);
+                    nzFree0(newlocation);
 /* to free next time */
-					last_rl = s;
-					return (uchar *) s;
-				}
-			}
-			goto top;
-		}
-	}
+                    last_rl = s;
+                    return (uchar *) s;
+                }
+            }
+            goto top;
+        }
+    }
 
-	if (cw->mustrender) {
+    if (cw->mustrender) {
 /* in case jSyncup runs again */
-		rebuildSelectors();
-	}
+        rebuildSelectors();
+    }
 
-	if (inputReadLine && isInteractive) {
-		ircReadlineControl();
-		if(promptOn && promptString && !textEntry) {
-			char *vps; // variable prompt string
-			varExpand(promptString, &vps);
-			printf("\r");
-			last_rl = readline(vps ? vps : promptString);
-			nzFree(vps);
-		} else {
-			last_rl = readline("");
-		}
-		ircReadlineRelease();
-		if (last_rl != NULL && *last_rl &&
-		(!(histcontrol&1) || *last_rl != ' ')) {
-			if(!(histcontrol&2)) {
-				add_history(last_rl);
-			} else {
-				HIST_ENTRY *last_history_entry = history_get(history_length);
-				if (last_history_entry == NULL || strcmp(last_rl, last_history_entry->line))
-					add_history(last_rl);
-			}
-		}
-		s = last_rl;
-	} else {
-		while (fgets(line, sizeof(line), stdin)) {
+    if (inputReadLine && isInteractive) {
+        ircReadlineControl();
+        if(promptOn && promptString && !textEntry) {
+            char *vps; // variable prompt string
+            varExpand(promptString, &vps);
+            printf("\r");
+            last_rl = readline(vps ? vps : promptString);
+            nzFree(vps);
+        } else {
+            last_rl = readline("");
+        }
+        ircReadlineRelease();
+        if (last_rl != NULL && *last_rl &&
+        (!(histcontrol&1) || *last_rl != ' ')) {
+            if(!(histcontrol&2)) {
+                add_history(last_rl);
+            } else {
+                HIST_ENTRY *last_history_entry = history_get(history_length);
+                if (last_history_entry == NULL || strcmp(last_rl, last_history_entry->line))
+                    add_history(last_rl);
+            }
+        }
+        s = last_rl;
+    } else {
+        while (fgets(line, sizeof(line), stdin)) {
 // A bug in my keyboard causes nulls to be entered from time to time.
-			c = 0;
-			i = 0;
-			while ((unsigned)i < sizeof(line) - 1 && (c = line[i]) != '\n') {
-				if (c == 0)
-					line[i] = ' ';
-				++i;
-			}
-			if (last_rl) {
+            c = 0;
+            i = 0;
+            while ((unsigned)i < sizeof(line) - 1 && (c = line[i]) != '\n') {
+                if (c == 0)
+                    line[i] = ' ';
+                ++i;
+            }
+            if (last_rl) {
 // paste this line piece onto the growing line.
 // This is not very efficient, but it hardly ever happens.
-				len = strlen(last_rl);
+                len = strlen(last_rl);
 // with nulls transliterated, strlen() returns the right answer
-				i = strlen(line);
-				last_rl = reallocMem(last_rl, len + i + 1);
-				strcpy(last_rl + len, line);
-			}
-			if (c == '\n')
-				goto tty_complete;
-			if (!last_rl)
-				last_rl = cloneString(line);
-		}
-		goto interrupt;
+                i = strlen(line);
+                last_rl = reallocMem(last_rl, len + i + 1);
+                strcpy(last_rl + len, line);
+            }
+            if (c == '\n')
+                goto tty_complete;
+            if (!last_rl)
+                last_rl = cloneString(line);
+        }
+        goto interrupt;
 tty_complete:
-		if (last_rl)
-			s = last_rl;
-		else
-			s = line;
-	}
+        if (last_rl)
+            s = last_rl;
+        else
+            s = line;
+    }
 
-	if (!s) {
+    if (!s) {
 interrupt:
-		if (intFlag)
-			goto top;
-		i_puts(MSG_EndFile);
-		ebClose(1);
-	}
-	inInput = false;
-	intFlag = false;
+        if (intFlag)
+            goto top;
+        i_puts(MSG_EndFile);
+        ebClose(1);
+    }
+    inInput = false;
+    intFlag = false;
 
-	i = j = 0;
-	len = strlen(s);
+    i = j = 0;
+    len = strlen(s);
 // no matter what, the last char, at len-1, should be \n
 
-	if (debugFile)
-		fprintf(debugFile, "* ");
-	while (i < len && (c = s[i]) != '\n') {
-		if (debugFile)
-			fputc(c, debugFile);
+    if (debugFile)
+        fprintf(debugFile, "* ");
+    while (i < len && (c = s[i]) != '\n') {
+        if (debugFile)
+            fputc(c, debugFile);
 
-		if (c != '~') {
+        if (c != '~') {
 addchar:
-			s[j++] = c;
-			++i;
-			continue;
-		}
+            s[j++] = c;
+            ++i;
+            continue;
+        }
 
 // various encodings indicated by ~
-		d = s[i + 1];
+        d = s[i + 1];
 // ~~ becomes a literal ~
-		if (d == '~') {
-			++i;
-			goto addchar;
-		}
+        if (d == '~') {
+            ++i;
+            goto addchar;
+        }
 
-		e = 0;
-		if (d)
-			e = s[i + 2];
-		if (d == 'u' && isxdigit(e)) { // unicode
-			unsigned int unicode;
-			char *t;
-			int l;
-			unicode = strtol((char *)s + i + 2, &t, 16);
-			if (*t == ';')
-				++t;
-			i = t - s;
-			if (cons_utf8) {
-				t = uni2utf8(unicode);
-				l = strlen(t);
-				memcpy(s + j, t, l);
-				j += l;
-			} else {
-				t[j++] = ((c&0x80) ? '?' : c);
-			}
-			continue;
-		}
+        e = 0;
+        if (d)
+            e = s[i + 2];
+        if (d == 'u' && isxdigit(e)) { // unicode
+            unsigned int unicode;
+            char *t;
+            int l;
+            unicode = strtol((char *)s + i + 2, &t, 16);
+            if (*t == ';')
+                ++t;
+            i = t - s;
+            if (cons_utf8) {
+                t = uni2utf8(unicode);
+                l = strlen(t);
+                memcpy(s + j, t, l);
+                j += l;
+            } else {
+                t[j++] = ((c&0x80) ? '?' : c);
+            }
+            continue;
+        }
 
-		if (d == 'j' && isalnumByte(e)) { // emoji
-			char *response;
-			int k = i + 1, l;
-			while(isalnumByte(s[k])) ++k;
-			if(s[k] == '.' && isalnumByte(s[k+1])) {
-				k += 2;
-				while(isalnumByte(s[k])) ++k;
-			}
-			response = selectEmoji(s + i + 2, k - i - 2);
-			if(!response) {
-				i_puts(MSG_Stop);
+        if (d == 'j' && isalnumByte(e)) { // emoji
+            char *response;
+            int k = i + 1, l;
+            while(isalnumByte(s[k])) ++k;
+            if(s[k] == '.' && isalnumByte(s[k+1])) {
+                k += 2;
+                while(isalnumByte(s[k])) ++k;
+            }
+            response = selectEmoji(s + i + 2, k - i - 2);
+            if(!response) {
+                i_puts(MSG_Stop);
 // @@ is our symbol for giving up on the emoji, you can fix it later
-				i = k, s[j++] = '@', s[j++] = '@';
-				continue;
-			}
-			debugPrint(3, "%s", response);
-			l = strlen(response);
-			if(j + l <= k) {
-				memcpy(s + j, response, l);
-				i = k, j += l;
-				nzFree(response);
-				continue;
-			}
+                i = k, s[j++] = '@', s[j++] = '@';
+                continue;
+            }
+            debugPrint(3, "%s", response);
+            l = strlen(response);
+            if(j + l <= k) {
+                memcpy(s + j, response, l);
+                i = k, j += l;
+                nzFree(response);
+                continue;
+            }
 // This is the case that gives me a headache!
 // The emoji string doesn't fit in the line; we have to expand the line.
-			if(last_rl) {
+            if(last_rl) {
 // already allocated, cool, just realloc
-				last_rl = s = reallocMem(s, len + 1 + l);
-			} else {
-				last_rl = s = allocMem(len + l + 1);
-				strcpy(s, line);
-			}
-			strmove(s + i + l, s + i);
-			memcpy(s + j, response, l);
-			i = k + l, j += l, len += l;
-			nzFree(response);
-			continue;
-		}
+                last_rl = s = reallocMem(s, len + 1 + l);
+            } else {
+                last_rl = s = allocMem(len + l + 1);
+                strcpy(s, line);
+            }
+            strmove(s + i + l, s + i);
+            memcpy(s + j, response, l);
+            i = k + l, j += l, len += l;
+            nzFree(response);
+            continue;
+        }
 
-		if (!isxdigit(d) || !isxdigit(e))
-			goto addchar;
+        if (!isxdigit(d) || !isxdigit(e))
+            goto addchar;
 
-		c = fromHex(d, e);
-		if (c == '\n')
-			c = 7;
-		i += 2;
-		goto addchar;
-	}			// loop over input chars
+        c = fromHex(d, e);
+        if (c == '\n')
+            c = 7;
+        i += 2;
+        goto addchar;
+    } // loop over input chars
 
-	s[j] = 0;
-	if (debugFile)
-		fputc('\n', debugFile);
+    s[j] = 0;
+    if (debugFile)
+        fputc('\n', debugFile);
 
-	if (cw->jdb_frame) {
+    if (cw->jdb_frame) {
 // some edbrowse commands pass through.
-		if (jdb_passthrough(s))
-			goto eb_line;
-		if (stringEqual(s, "bye")) {
-			cw->jdb_frame = NULL;
-			puts("bye");
-			jSideEffects();
+        if (jdb_passthrough(s))
+            goto eb_line;
+        if (stringEqual(s, "bye")) {
+            cw->jdb_frame = NULL;
+            puts("bye");
+            jSideEffects();
 // in case you changed objects that in turn change the screen.
-			rerender(0);
-		} else {
-			passToJdb(s);
-		}
-		printPrompt();
-		goto top;
-	}
+            rerender(0);
+        } else {
+            passToJdb(s);
+        }
+        printPrompt();
+        goto top;
+    }
 
 eb_line:
 /* rest of edbrowse expects this line to be nl terminated */
-	s[j] = '\n';
-	return (uchar *) s;
+    s[j] = '\n';
+    return (uchar *) s;
 }
 
 static struct {
