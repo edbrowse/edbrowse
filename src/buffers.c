@@ -75,7 +75,7 @@ static bool promptOn;		/* show prompt */
 static char *promptString;
 static bool uriEncoded;
 static char *last_rl; // allocated by readline or standard input handling
-
+static bool readline_handling; // if we're currently using the readline handler
 /*********************************************************************
 If a rendered line contains a hyperlink, the link is indicated
 by a code that is stored inline.
@@ -408,6 +408,8 @@ void initializeReadline(void)
 static void readlineCb(char *line)
 {
     last_rl = line;
+    rl_callback_handler_remove(); // prevent an extra prompt
+    readline_handling = false;
 }
 
 /*********************************************************************
@@ -450,7 +452,6 @@ pst inputLine(const bool textEntry)
     int i, j, len;
     uchar c, d, e;
     static char *s;
-    static bool readline_handling;
     int delay_sec, delay_ms;
 
 top:
@@ -535,11 +536,7 @@ top:
     if (inputReadLine && isInteractive) {
         rl_callback_read_char();
         if (last_rl) {
-            // Remove the handler in case we're going to switch out of readline
-            rl_callback_handler_remove();
-            readline_handling = false;
-            if (*last_rl &&
-            (!(histcontrol&1) || *last_rl != ' ')) {
+            if(*last_rl && (!(histcontrol&1) || *last_rl != ' ')) {
                 if(!(histcontrol&2)) {
                     add_history(last_rl);
                 } else {
