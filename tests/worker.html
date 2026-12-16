@@ -225,6 +225,80 @@ setTimeout(() => {
     check(XMLHttpRequest.prototype.send === pageSend, "page lost xhr send");
 }, 900);
 }
+
+// A worker owns the channels and the workers that its script creates.
+// The relay below answers through a port and a child worker.
+const relay = new Worker(dataURL(`
+    const channel = new MessageChannel;
+    const child = new Worker(${JSON.stringify(dataURL(
+        `onmessage = (e) => postMessage(e.data + " child");`))});
+    child.onmessage = (e) => postMessage(e.data);
+    channel.port1.onmessage = (e) => child.postMessage(e.data + " port");
+    channel.port1.start();
+    onmessage = (e) => channel.port2.postMessage(e.data);`));
+const relayed = expect("relay");
+relay.onmessage = (e) => {
+    relayed();
+    check(e.data == "page port child", "relay " + e.data);
+};
+relay.postMessage("page");
+
+// They end with the worker: its handlers do not run any more, and its
+// children run no task. A handler that ran too late could not post.
+// It leaves a trace instead: in edbrowse, the function below returns the
+// window of the page. In a browser it returns the scope of the worker,
+// where this page sees nothing, and the two checks below hold trivially.
+const trace = `const page = Function("return this")();
+    const late = (label) =>
+        (page.workerLate = page.workerLate || []).push(label);
+    const count = () => page.workerCount = (page.workerCount || 0) + 1;`;
+
+// After close(), any trace is an error.
+const orphan = JSON.stringify(dataURL(trace + `
+    late("child runs");
+    postMessage(1);`));
+new Worker(dataURL(trace + `
+    const before = new MessageChannel;
+    before.port1.onmessage = () => late("port");
+    before.port1.start();
+    before.port2.postMessage(1);
+    new Worker(${orphan}).onmessage = () => late("message of child");
+    close();
+    const after = new MessageChannel;
+    after.port1.onmessage = () => late("port after close");
+    after.port1.start();
+    after.port2.postMessage(1);
+    // Firefox refuses this worker. Chrome creates it and ends it with its
+    // parent.
+    new Worker(${orphan}).onmessage = () => late("child after close");`));
+
+// A worker that the page terminates leaves traces while it runs.
+// Their number must not grow after terminate().
+// The child ticks for 800 ms at most: a child that outlives its parent
+// then fails this check, and the page still comes to rest.
+const ticking = JSON.stringify(dataURL(trace + `
+    let left = 16;
+    function tick() { count(); if (--left) setTimeout(tick, 50); }
+    tick();`));
+const family = new Worker(dataURL(trace + `
+    const channel = new MessageChannel;
+    channel.port1.onmessage = count;
+    channel.port1.start();
+    channel.port2.postMessage(1);
+    new Worker(${ticking});
+    postMessage("up");`));
+const familyUp = expect("family");
+let counted;
+family.onmessage = () => {
+    familyUp();
+    family.terminate();
+    counted = window.workerCount;
+};
+setTimeout(() => {
+    check(!window.workerLate, "after close: " + window.workerLate);
+    check(window.workerCount === counted,
+        `after terminate: ${counted} then ${window.workerCount}`);
+}, 900);
 } catch(e) { msg += "|exception " + e; }
 
 setTimeout(() => {

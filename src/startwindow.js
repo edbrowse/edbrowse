@@ -7607,9 +7607,9 @@ only shares what the imported script assigns to self.
 An exception in a handler of the worker goes to the debug log; the page
 gets an error event only when the script fails to load or to start.
 A worker that ends stops its timers, its messages and the replies to its
-requests. A request that is under way still completes its transfer; only
-the reply is dropped. The ports and the workers that the script created
-live on.
+requests, and it ends the ports and the workers that its script created.
+A request that is under way still completes its transfer; only the reply
+is dropped.
 Module workers are not supported.
 
 Wrap all of this in a function. Only Worker becomes a property of window;
@@ -7660,13 +7660,15 @@ a page cannot see or replace the helpers.
         o.onmessage$$queue.length = 0;
     }
 
-    // Take an endpoint out of the registry. Do it from a timer: the caller
-    // may run while the timer loop steps through the registry.
-    function workerForget(o)
+    // Take a list of endpoints out of the registry. Do it from a timer:
+    // the caller may run while the timer loop steps through the registry.
+    function workerForget(gone)
     {
         setTimeout(() => {
-            const i = mp$registry.indexOf(o);
-            if (i >= 0) mp$registry.splice(i, 1);
+            for (const o of gone) {
+                const i = mp$registry.indexOf(o);
+                if (i >= 0) mp$registry.splice(i, 1);
+            }
         }, 0);
     }
 
@@ -7740,6 +7742,9 @@ a page cannot see or replace the helpers.
         // cleared for good.
         #timers = new Set;
         #XHR; // the xhr class of this worker, see the constructor
+        // What the script has created and what ends with the worker.
+        #ports = []; // both ports of each MessageChannel
+        #children = []; // Worker objects
 
         constructor(worker, href, base, name)
         {
@@ -7771,6 +7776,36 @@ a page cannot see or replace the helpers.
                         super.parseResponse();
                     }
                 };
+            // A message for a port of the worker is a task of the worker
+            // as well, and so is a message from a worker that it created.
+            // Give the worker classes of its own for both. They record
+            // their objects, and eb$stop() ends these with the worker.
+            // The worker keeps every port that it creates: a message of
+            // a worker does not transfer one.
+            this.MessageChannel =
+                class MessageChannel extends mw$.MessageChannel {
+                    constructor()
+                    {
+                        super();
+                        scope.#ports.push(this.port1, this.port2);
+                        // A worker that is closing gets dead ports.
+                        if (scope.#closing) scope.#stopOwned();
+                    }
+                };
+            const PageWorker = Worker;
+            this.Worker = class Worker extends PageWorker {
+                constructor(...args)
+                {
+                    // The script names urls relative to its own base,
+                    // not to the base of the page.
+                    if (args.length)
+                        args[0] = workerURL(args[0], scope.#base);
+                    super(...args);
+                    scope.#children.push(this);
+                    // A worker that is closing starts no other worker.
+                    if (scope.#closing) scope.#stopOwned();
+                }
+            };
             WorkerGlobalScope.forward(this);
             // See forward(). Each worker has its own list, on top of the
             // shared one, so that it can override a name for itself.
@@ -7806,6 +7841,28 @@ a page cannot see or replace the helpers.
             this.#closing = true;
             if (seal) this.#sealed = true;
             workerStop(this);
+            this.#stopOwned();
+        }
+
+        // End the ports and the workers that the script has created.
+        // Disentangle the ports: postMessage() on one of them then does
+        // nothing. Terminate the workers; each of them does the same to
+        // its own.
+        // A browser ends them a moment later, when this worker has run
+        // its last promise reaction. edbrowse notices that moment up to
+        // 350 ms late, see onmessage$$running(). A child would run its
+        // timers and requests during that time, which no browser allows.
+        #stopOwned()
+        {
+            for (const port of this.#ports) {
+                workerStop(port);
+                port.otherPort = null;
+            }
+            if (this.#ports.length) workerForget(this.#ports);
+            // A new array: the timer of workerForget() reads the old one.
+            this.#ports = [];
+            for (const child of this.#children) child.terminate();
+            this.#children = [];
         }
 
         // The timer loop calls this to deliver the messages that wait.
@@ -7824,7 +7881,7 @@ a page cannot see or replace the helpers.
             this.#sealed = true;
             for (const id of this.#timers) clearTimeout(id);
             this.#timers = null;
-            workerForget(this);
+            workerForget([this]);
             return false;
         }
 
@@ -7992,7 +8049,7 @@ a page cannot see or replace the helpers.
         {
             this.#scope.eb$stop(true);
             workerStop(this);
-            workerForget(this);
+            workerForget([this]);
         }
     }
     swdc(Worker);
