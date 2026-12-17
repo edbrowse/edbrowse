@@ -3,7 +3,6 @@
 #include "eb.h"
 
 #include <libgen.h>
-#include <sys/select.h>
 
 /* If this include file is missing, you need the pcre package,
  * and the pcre-devel package. */
@@ -452,7 +451,7 @@ pst inputLine(const bool textEntry)
     int i, j, len;
     uchar c, d, e;
     static char *s;
-    int delay_sec, delay_ms;
+    int delay_sec, delay_ms, timeout = webTimer*1000, rc;
 
 top:
     intFlag = false;
@@ -462,10 +461,7 @@ top:
     s = 0;
 
     if (timerWait(&delay_sec, &delay_ms)) {
-/* timers are pending, use select to wait on input or run the first timer. */
-        fd_set channels;
-        int rc;
-        struct timeval tv;
+/* timers are pending, wait on IO or run the first timer. */
 
 /* a false timer will fire when time to rerender */
         if (cw->mustrender) {
@@ -476,57 +472,53 @@ top:
                 rerender(0);
             }
         }
-
-        tv.tv_sec = delay_sec;
-        tv.tv_usec = delay_ms * 1000;
-        memset(&channels, 0, sizeof(channels));
-        FD_SET(0, &channels);
-        if(inputReadLine && !readline_handling) {
-            if(promptOn && promptString && !textEntry) {
-                char *vps; // variable prompt string
-                varExpand(promptString, &vps);
-                rl_callback_handler_install(
-                    vps ? vps : promptString,
-                    readlineCb);
-                nzFree(vps);
-            }
-            else rl_callback_handler_install("", readlineCb);
-            readline_handling = true;
+        timeout = (delay_sec*1000)+delay_ms;
+    }
+    if(inputReadLine && !readline_handling) {
+        if(promptOn && promptString && !textEntry) {
+            char *vps; // variable prompt string
+            varExpand(promptString, &vps);
+            rl_callback_handler_install(
+                vps ? vps : promptString,
+                readlineCb);
+            nzFree(vps);
         }
-        rc = select(1, &channels, 0, 0, &tv);
-        if (rc < 0)
-            goto interrupt;
-        if (rc == 0) {    /* timeout */
-            inInput = false;
-            runTimer();
-            inInput = true;
-            intFlag = false;
+        else rl_callback_handler_install("", readlineCb);
+        readline_handling = true;
+    }
+    rc = transferPoll(timeout, NULL);
+    if (rc < 0) goto interrupt;
+    if (rc == 0) {    /* timeout */
+        inInput = false;
+        runTimer();
+        inInput = true;
+        intFlag = false;
 
 // in case a timer set document.location to a new page, or opens a new window
-            if (newlocation) {
-                debugPrint(2, "redirect %s", newlocation);
-                if (newloc_f->owner != cw) {
+        if (newlocation) {
+            debugPrint(2, "redirect %s", newlocation);
+            if (newloc_f->owner != cw) {
 // background window; we shouldn't even be here!
-                    printf((newloc_r ?
-                        "redirection of a background window to %s is not implemented\n"
-                        :
-                        "background window opening %s is not implemented\n"),
-                           newlocation);
-                    nzFree0(newlocation);
-                } else {
-                    s = allocMem(strlen(newlocation) + 8);
-                    sprintf(s, "%sb %s\n",
-                        (newloc_r ? "ReF@" : ""),
-                        newlocation);
-                    nzFree0(newlocation);
+                printf((newloc_r ?
+                    "redirection of a background window to %s is not implemented\n"
+                    :
+                    "background window opening %s is not implemented\n"),
+                       newlocation);
+                nzFree0(newlocation);
+            } else {
+                s = allocMem(strlen(newlocation) + 8);
+                sprintf(s, "%sb %s\n",
+                    (newloc_r ? "ReF@" : ""),
+                    newlocation);
+                nzFree0(newlocation);
 /* to free next time */
-                    last_rl = s;
-                    return (uchar *) s;
-                }
+                last_rl = s;
+                return (uchar *) s;
             }
-            goto top;
         }
+        goto top;
     }
+
 
     if (cw->mustrender) {
 /* in case jSyncup runs again */
@@ -4907,30 +4899,30 @@ test_false:
     if(!strncmp(line, "sleep", 5) && (line[5] == 0 || line[5] == ' ')) {
         int pause, rc;
         time_t start, now;
-        int delay_sec, delay_ms;
-        fd_set channels;
-        struct timeval tv;
+        int delay_sec, delay_ms, timeout;
+
         const char *p = line + 5;
         while(*p == ' ') ++p;
         pause = stringIsNum(p);
-        if(pause <= 0) return true;
+
 // This is a stripped down version of the input loop that runs timers,
 // I hope not too stripped down.
         time(&start);
-        while (timerWait(&delay_sec, &delay_ms)) {
+        while (pause > 0) {
             time(&now);
-            if(now + delay_sec >= start + pause) break;
-// timers are pending, use select to pause
-            memset(&channels, 0, sizeof(channels));
-            tv.tv_sec = delay_sec;
-            tv.tv_usec = delay_ms * 1000;
-            rc = select(0, &channels, 0, 0, &tv);
+            if (timerWait(&delay_sec, &delay_ms)) {
+                if(now + delay_sec < start + pause)
+                    timeout = (delay_sec*1000)+delay_ms;
+            } else timeout = 1000;
+
+// timers are pending, poll IO with a timeout to pause
+            rc = transferPoll(timeout, NULL);
             if (rc < 0) return true; // interrupt
             runTimer();
+            time(&now);
+            pause = now - (start + pause);
         }
-        time(&now);
-        pause = now - (start + pause);
-        if(pause > 0) sleep(pause);
+
         return true;
     }
 
@@ -6263,21 +6255,16 @@ et_go:
         return true;
     }
 
-        if (stringEqual(line, "tmwait")) {
-    int delay_sec, delay_ms;
-    fd_set channels;
-    struct timeval tv;
-    while (timerWait2(&delay_sec, &delay_ms)) {
-        // timers are pending, use select to pause
-        memset(&channels, 0, sizeof(channels));
-        tv.tv_sec = delay_sec;
-        tv.tv_usec = delay_ms * 1000;
-        if(select(0, &channels, 0, 0, &tv) < 0)
-            return true; // interrupt
-        runTimer();
+    if (stringEqual(line, "tmwait")) {
+        int delay_sec, delay_ms;
+        while (timerWait2(&delay_sec, &delay_ms)) {
+            // timers are pending, poll IO with a timeout to pause
+            if (transferPoll((delay_sec*1000)+delay_ms, NULL) < 0)
+                return true; // interrupt
+            runTimer();
+        }
+        return true;
     }
-    return true;
-}
 
     if (stringEqual(line, "timers")) {
         gotimers ^= 1;
