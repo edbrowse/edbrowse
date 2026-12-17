@@ -1,7 +1,7 @@
 <head></head><body>
 <p id=show>waiting</p>
 <script>
-let msg = "ok", pending = 7, cancelled = 0;
+let msg = "ok", pending = 9, cancelled = 0;
 const show = document.getElementById("show");
 isedbrowse = navigator.userAgent.substr(0, 8) == "edbrowse";
 function check(value, label) { if(!value) msg += "|" + label; }
@@ -87,5 +87,18 @@ const timeoutCancelled = setTimeout(() => ++cancelled, 0, payload);
 clearTimeout(timeoutCancelled);
 const intervalCancelled = setInterval(() => ++cancelled, 120, payload);
 clearInterval(intervalCancelled);
+
+// A timer that is due does not run once another timer has cleared it.
+// The two are neighbors in the timer list of edbrowse.
+let dueNeighbor;
+setTimeout(() => { clearTimeout(dueNeighbor); done(); }, 0);
+dueNeighbor = setTimeout(() => ++cancelled, 0);
+
+// The same with other due timers between and behind the two.
+let dueDistant;
+setTimeout(() => { clearTimeout(dueDistant); done(); }, 0);
+for(let i = 0; i < 20; ++i) setTimeout(() => {}, 0);
+dueDistant = setTimeout(() => ++cancelled, 0);
+for(let i = 0; i < 20; ++i) setTimeout(() => {}, 0);
 </script>
 </body>

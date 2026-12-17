@@ -4535,15 +4535,27 @@ skip_execution:
     }
 }
 
+// Run the timers with delay 0 of the current frame.
+// A handler can delete any timer: with clearTimeout(), or by replacing a
+// frame, which deletes the timers of that frame. So no pointer into the
+// list survives a handler; the walk finds the next timer by its number.
+// A timer that a handler sets waits for the next walk. Otherwise a
+// handler that sets a timer each time would keep the walk from ending.
 static int runTimersNow(void)
 {
     int cnt = 0;
-    struct jsTimer *t, *t1;
-    foreach_safe(t, t1, timerList) {
-        if(!t->now) continue;
-        if(t->f != cf) continue;
-runTimer0(t, cf);
-++cnt;
+    const int last = timer_sn;
+    int tsn = 0;
+    struct jsTimer *t;
+
+    while (true) {
+        foreach(t, timerList)
+            if (t->now && t->f == cf && t->tsn > tsn && t->tsn <= last)
+                break;
+        if (t == (void *)&timerList) break;
+        tsn = t->tsn;
+        runTimer0(t, cf);
+        ++cnt;
     }
     return cnt;
 }
