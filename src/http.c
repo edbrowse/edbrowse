@@ -1,7 +1,7 @@
 /* http.c,  HTTP protocol client implementation */
 
 #include "eb.h"
-
+#include <poll.h>
 #include <signal.h>
 #include <time.h>
 
@@ -3641,15 +3641,15 @@ separate from the other IO handling code.
 */
 int transferPoll(int timeout, int *transfers)
 {
-    struct curl_waitfd stdin_fd;
-    stdin_fd.fd = 0;
-    stdin_fd.events = CURL_WAIT_POLLIN;
-    stdin_fd.revents = 0;
-    if (timeout > 200) timeout = 200; // make sure we actually poll
-    // the curl docs have perform run first so do that
-    if (curl_multi_perform(global_multi_handle, transfers) != CURLM_OK) return -2;
-    if (curl_multi_poll(
-        global_multi_handle, &stdin_fd, 1, timeout, NULL
-    ) != CURLM_OK) return -1;
-    return !!stdin_fd.revents;
+    struct curl_waitfd curl_stdin_fd = {0, CURL_WAIT_POLLIN, 0};
+    struct pollfd poll_stdin_fd = {0, POLLIN, 0};
+    if (curlActive) {
+        // the curl docs have perform run first so do that
+        if (curl_multi_perform(global_multi_handle, transfers) != CURLM_OK) return -2;
+        if (curl_multi_poll(
+            global_multi_handle, &curl_stdin_fd, 1, timeout, NULL
+        ) != CURLM_OK) return -1;
+        return !!curl_stdin_fd.revents;
+    }
+    return poll(&poll_stdin_fd, 1, timeout);
 }
