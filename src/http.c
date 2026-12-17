@@ -3626,3 +3626,32 @@ bool reexpandFrame(void)
 	cf = save_cf;
 	return true;
 }
+
+/*
+-2 = perform error
+-1 = poll error
+0 = timeout
+1 = something to read from stdin
+
+Sets transfers to the number in progress.
+
+At some stage this should probably be generalised to take additional fds
+(IRC?) as well. This is here as it calls the curl functions and this keeps that
+separate from the other IO handling code.
+*/
+int transferPoll(int *transfers)
+{
+    struct curl_waitfd stdin_fd;
+    int delay_sec, delay_ms, timeout = webTimeout * 1000;
+    stdin_fd.fd = 0;
+    stdin_fd.events = CURL_WAIT_POLLIN;
+    stdin_fd.revents = 0;
+    if (timerWait(&delay_sec, &delay_ms))
+        timeout = (delay_sec * 1000) + delay_ms;
+    // the curl docs have perform run first so do that
+    if (curl_multi_perform(global_multi_handle, transfers) != CURLM_OK) return -2;
+    if (curl_multi_poll(
+        global_multi_handle, &stdin_fd, 1, timeout, NULL
+    ) != CURLM_OK) return -1;
+    return !!stdin_fd.revents;
+}
