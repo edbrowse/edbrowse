@@ -885,275 +885,275 @@ static bool hasCustomHeader(const char *headers, const char *name)
 
 bool httpConnect(struct i_get *g)
 {
-	const char *url = g->url;
-	char *cacheData = NULL;
-	int cacheDataLen = 0;
-	CURL *h;		// the curl http handle
-	char *referrer = NULL;
-	CURLcode curlret = CURLE_OK;
-	struct curl_slist *custom_headers = NULL;
-	const struct MIMETYPE *mt;
-	char creds_buf[MAXUSERPASS * 2 + 2];	/* creds abr. for credentials */
-	bool still_fetching = true;
-	char prot[MAXPROTLEN], host[MAXHOSTLEN];
-	const char *post, *s;
-	char *postb = NULL;
-	int postb_l = 0;
-	bool transfer_status = false;
-	bool proceed_unauthenticated = false;
-	bool post_request = false;
-	bool head_request = false;
-	bool local2 = hlocal;
-	uchar sxfirst = 0;
-	int n;
+    const char *url = g->url;
+    char *cacheData = NULL;
+    int cacheDataLen = 0;
+    CURL *h; // the curl http handle
+    char *referrer = NULL;
+    CURLcode curlret = CURLE_OK;
+    struct curl_slist *custom_headers = NULL;
+    const struct MIMETYPE *mt;
+    char creds_buf[MAXUSERPASS * 2 + 2]; /* creds abr. for credentials */
+    bool still_fetching = true;
+    char prot[MAXPROTLEN], host[MAXHOSTLEN];
+    const char *post, *s;
+    char *postb = NULL;
+    int postb_l = 0;
+    bool transfer_status = false;
+    bool proceed_unauthenticated = false;
+    bool post_request = false;
+    bool head_request = false;
+    bool local2 = hlocal;
+    uchar sxfirst = 0;
+    int n;
 
-	redirect_count = 0;
+    redirect_count = 0;
 
-	if (!getProtHostURL(url, prot, host)) {
+    if (!getProtHostURL(url, prot, host)) {
 // only the foreground http thread uses setError,
 // the traditional /bin/ed error system.
-		if (g->foreground)
-			setError(MSG_DomainEmpty);
-		return false;
-	}
+        if (g->foreground)
+            setError(MSG_DomainEmpty);
+        return false;
+    }
 
 // data is like no other protocol
-	if(stringEqual(prot, "data"))
-		return dataConnect(g);
+    if(stringEqual(prot, "data"))
+        return dataConnect(g);
 
 // plugins can only be ok from one thread, the interactive thread
 // that calls up web pages at the user's behest.
 // None of this machinery need be threadsafe.
-	if (g->pg_ok && (cf->mt = mt = findMimeByURL(url, &sxfirst)) &&
-	    !(mt->from_file | mt->down_url) && !(mt->outtype && g->playonly)) {
-		char *f;
-		urlSanitize(g, 0);
+    if (g->pg_ok && (cf->mt = mt = findMimeByURL(url, &sxfirst)) &&
+        !(mt->from_file | mt->down_url) && !(mt->outtype && g->playonly)) {
+        char *f;
+        urlSanitize(g, 0);
 mimestream:
-		redirect_count = 0;
+        redirect_count = 0;
 // don't have to fetch the data, the program can handle it.
-		nzFree0(g->buffer);
-		g->code = 200;
-		f = g->urlcopy;
-		if (mt->outtype) {
-			int templength;
-			runPluginCommand(mt, f, 0, 0, 0, &g->buffer,
-					 &templength);
-			g->length = templength;
-			cf->render1 = true;
-			if (sxfirst)
-				cf->render2 = true;
+        nzFree0(g->buffer);
+        g->code = 200;
+        f = g->urlcopy;
+        if (mt->outtype) {
+            int templength;
+            runPluginCommand(mt, f, 0, 0, 0, &g->buffer,
+                     &templength);
+            g->length = templength;
+            cf->render1 = true;
+            if (sxfirst)
+                cf->render2 = true;
 #if 0
 /* a plugin takes data from a URL and generates html.
    It is not a local file, and we don't need to tack .html on the end.
    To do so would only confuse. Especially in the Chrome rendering protocol.
    chrmrndr://https://this.that.come/file.html.html.browse */
-			if(mt->outtype == 'h') addToFilename(".html");
-			if(mt->outtype == 't') addToFilename(".txt");
+            if(mt->outtype == 'h') addToFilename(".html");
+            if(mt->outtype == 't') addToFilename(".txt");
 #endif
-			i_get_free(g, false);
-		} else {
-			runPluginCommand(mt, f, 0, 0, 0, 0, 0);
-			i_get_free(g, true);
-		}
-		return true;
-	}
+            i_get_free(g, false);
+        } else {
+            runPluginCommand(mt, f, 0, 0, 0, 0, 0);
+            i_get_free(g, true);
+        }
+        return true;
+    }
 
 /* Pull user password out of the url */
-	n = getCredsURL(url, creds_buf);
-	if (n == 1) {
-		if (g->foreground)
-			setError(MSG_UserNameLong, MAXUSERPASS);
-		return false;
-	}
-	if (n == 2) {
-		if (g->foreground)
-			setError(MSG_PasswordLong, MAXUSERPASS);
-		return false;
-	}
-	unpercentString(creds_buf);
+    n = getCredsURL(url, creds_buf);
+    if (n == 1) {
+        if (g->foreground)
+            setError(MSG_UserNameLong, MAXUSERPASS);
+        return false;
+    }
+    if (n == 2) {
+        if (g->foreground)
+            setError(MSG_PasswordLong, MAXUSERPASS);
+        return false;
+    }
+    unpercentString(creds_buf);
 
-	if (!curlActive) {
-		eb_curl_global_init();
-		cookiesFromJar();
-		setupEdbrowseCache();
-	}
+    if (!curlActive) {
+        eb_curl_global_init();
+        cookiesFromJar();
+        setupEdbrowseCache();
+    }
 
-	if (stringEqualCI(prot, "http") || stringEqualCI(prot, "https")) {
-		;		/* ok for now */
-	} else if (stringEqualCI(prot, "gopher") || stringEqualCI(prot, "gophers")) {
-		return gopherConnect(g);
-	} else if (stringEqualCI(prot, "ftp") ||
-		   stringEqualCI(prot, "ftps") ||
-		   stringEqualCI(prot, "scp") ||
-		   stringEqualCI(prot, "tftp") || stringEqualCI(prot, "sftp")) {
-		return ftpConnect(g, creds_buf);
-	} else {
-		if (g->foreground)
-			setError(MSG_WebProtBad, prot, "edbrowse");
-		else if (debugLevel >= 3) {
-			i_printf(MSG_WebProtBad, prot, "edbrowse");
-			nl();
-		}
-		return false;
-	}
+    if (stringEqualCI(prot, "http") || stringEqualCI(prot, "https")) {
+        ; /* ok for now */
+    } else if (stringEqualCI(prot, "gopher") || stringEqualCI(prot, "gophers")) {
+        return gopherConnect(g);
+    } else if (stringEqualCI(prot, "ftp") ||
+           stringEqualCI(prot, "ftps") ||
+           stringEqualCI(prot, "scp") ||
+           stringEqualCI(prot, "tftp") || stringEqualCI(prot, "sftp")) {
+        return ftpConnect(g, creds_buf);
+    } else {
+        if (g->foreground)
+            setError(MSG_WebProtBad, prot, "edbrowse");
+        else if (debugLevel >= 3) {
+            i_printf(MSG_WebProtBad, prot, "edbrowse");
+            nl();
+        }
+        return false;
+    }
 
-	h = http_curl_init(g);
-	if (!h) {		// should never happen
-		i_get_free(g, false);
-		return false;
-	}
+    h = http_curl_init(g);
+    if (!h) {        // should never happen
+        i_get_free(g, false);
+        return false;
+    }
 
 // If we just accept */*, some sites don't work:   https://crates.io
-	custom_headers = curl_slist_append(custom_headers, "Accept: text/html,application/xhtml+xml,*/*;q=0.8");
-	if (custom_headers == NULL)
-		i_printfExit(MSG_NoMem);
+    custom_headers = curl_slist_append(custom_headers, "Accept: text/html,application/xhtml+xml,*/*;q=0.8");
+    if (custom_headers == NULL)
+        i_printfExit(MSG_NoMem);
 /* "Expect:" header causes some servers to lose.  Disable it. */
-	custom_headers = curl_slist_append(custom_headers, "Expect:");
-	if (custom_headers == NULL)
-		i_printfExit(MSG_NoMem);
-	if (httpLanguage &&
-	    !hasCustomHeader(g->custom_h, "Accept-Language:")) {
-		custom_headers =
-		    curl_slist_append(custom_headers, httpLanguage);
-		if (custom_headers == NULL)
-			i_printfExit(MSG_NoMem);
-	}
+    custom_headers = curl_slist_append(custom_headers, "Expect:");
+    if (custom_headers == NULL)
+        i_printfExit(MSG_NoMem);
+    if (httpLanguage &&
+        !hasCustomHeader(g->custom_h, "Accept-Language:")) {
+        custom_headers =
+            curl_slist_append(custom_headers, httpLanguage);
+        if (custom_headers == NULL)
+            i_printfExit(MSG_NoMem);
+    }
 
-	post = strchr(url, '\1');
-	postb = 0;
-	urlSanitize(g, post);
+    post = strchr(url, '\1');
+    postb = 0;
+    urlSanitize(g, post);
 
-	if (post) {
-		post_request = true;
-		post++;
+    if (post) {
+        post_request = true;
+        post++;
 
-		if (!strncmp(post, "`mfd~", 5)) {
-			int multipart_header_len = 0;
-			char *multipart_header =
-			    initString(&multipart_header_len);
-			char thisbound[24];
-			post += 5;
-			stringAndString(&multipart_header,
-					&multipart_header_len,
-					"Content-Type: multipart/form-data; boundary=");
-			s = strchr(post, '\r');
-			stringAndBytes(&multipart_header, &multipart_header_len,
-				       post, s - post);
-			custom_headers =
-			    curl_slist_append(custom_headers, multipart_header);
-			if (custom_headers == NULL)
-				i_printfExit(MSG_NoMem);
-			// curl_slist_append made a copy of multipart_header.
-			nzFree(multipart_header);
-			memcpy(thisbound, post, s - post);
-			thisbound[s - post] = 0;
-			post = s + 2;
-			unpackUploadedFile(post, thisbound, &postb, &postb_l);
-		} else if(!strncmp(post, "`b64+", 5)) {
+        if (!strncmp(post, "`mfd~", 5)) {
+            int multipart_header_len = 0;
+            char *multipart_header =
+                initString(&multipart_header_len);
+            char thisbound[24];
+            post += 5;
+            stringAndString(&multipart_header,
+                    &multipart_header_len,
+                    "Content-Type: multipart/form-data; boundary=");
+            s = strchr(post, '\r');
+            stringAndBytes(&multipart_header, &multipart_header_len,
+                       post, s - post);
+            custom_headers =
+                curl_slist_append(custom_headers, multipart_header);
+            if (custom_headers == NULL)
+                i_printfExit(MSG_NoMem);
+            // curl_slist_append made a copy of multipart_header.
+            nzFree(multipart_header);
+            memcpy(thisbound, post, s - post);
+            thisbound[s - post] = 0;
+            post = s + 2;
+            unpackUploadedFile(post, thisbound, &postb, &postb_l);
+        } else if(!strncmp(post, "`b64+", 5)) {
 // base64 decode the data - this is how we can send nulls in post data.
 // this is used by xhr with data a Uint8Array.
-		    postb = cloneString(post + 5);
-		    int k = strlen(postb);
-		    char *postb_end = postb + k;
-		    base64Decode(postb, &postb_end);
-		    postb_l = postb_end - postb;
-		} else if(strchr(post, '\n')) {
+            postb = cloneString(post + 5);
+            int k = strlen(postb);
+            char *postb_end = postb + k;
+            base64Decode(postb, &postb_end);
+            postb_l = postb_end - postb;
+        } else if(strchr(post, '\n')) {
 // newlines indicate plain text, not url encoded.
 // But if some other content-type is specified, don't override.
-			if(!g->custom_h || !strcasestr(g->custom_h, "content-type:")) {
-				custom_headers =
-				    curl_slist_append(custom_headers, "Content-Type: text/plain");
-				if (custom_headers == NULL)
-					i_printfExit(MSG_NoMem);
-			}
-		}
-		curlret = curl_easy_setopt(h, CURLOPT_POSTFIELDS,
-					   (postb_l ? postb : post));
-		if (curlret != CURLE_OK)
-			goto curl_fail;
-		curlret =
-		    curl_easy_setopt(h, CURLOPT_POSTFIELDSIZE,
-				     postb_l ? (unsigned)postb_l : strlen(post));
-		if (curlret != CURLE_OK)
-			goto curl_fail;
-	} else {
-		curlret = curl_easy_setopt(h, CURLOPT_HTTPGET, 1l);
-		if (curlret != CURLE_OK)
-			goto curl_fail;
-	}
+            if(!g->custom_h || !strcasestr(g->custom_h, "content-type:")) {
+                custom_headers =
+                    curl_slist_append(custom_headers, "Content-Type: text/plain");
+                if (custom_headers == NULL)
+                    i_printfExit(MSG_NoMem);
+            }
+        }
+        curlret = curl_easy_setopt(h, CURLOPT_POSTFIELDS,
+                       (postb_l ? postb : post));
+        if (curlret != CURLE_OK)
+            goto curl_fail;
+        curlret =
+            curl_easy_setopt(h, CURLOPT_POSTFIELDSIZE,
+                     postb_l ? (unsigned)postb_l : strlen(post));
+        if (curlret != CURLE_OK)
+            goto curl_fail;
+    } else {
+        curlret = curl_easy_setopt(h, CURLOPT_HTTPGET, 1l);
+        if (curlret != CURLE_OK)
+            goto curl_fail;
+    }
 
-	if (sendReferrer && isURL(g->thisfile) &&
-	    (memEqualCI(g->thisfile, "http:", 5)
-	     || memEqualCI(g->thisfile, "https:", 6))) {
-		char *p, *p2, *p3;
-		referrer = cloneString(g->thisfile);
+    if (sendReferrer && isURL(g->thisfile) &&
+        (memEqualCI(g->thisfile, "http:", 5)
+         || memEqualCI(g->thisfile, "https:", 6))) {
+        char *p, *p2, *p3;
+        referrer = cloneString(g->thisfile);
 // lop off post data
-		p = strchr(referrer, '\1');
-		if (p)
-			*p = 0;
-		debrowseFilename(referrer, true);
+        p = strchr(referrer, '\1');
+        if (p)
+            *p = 0;
+        debrowseFilename(referrer, true);
 // excise login:password
-		p = strchr(referrer, ':');
-		++p;
-		if (*p == '/') ++p;
-		if (*p == '/') ++p;
-		p2 = strchr(p, '@');
-		p3 = strchr(p, '/');
-		if (p2 && (!p3 || p2 < p3))
-			strmove(p, p2 + 1);
+        p = strchr(referrer, ':');
+        ++p;
+        if (*p == '/') ++p;
+        if (*p == '/') ++p;
+        p2 = strchr(p, '@');
+        p3 = strchr(p, '/');
+        if (p2 && (!p3 || p2 < p3))
+            strmove(p, p2 + 1);
 // The current protocol should be http or https, we cleared out everything else.
 // But https to http is not allowed.   RFC 2616, section 15.1.3
-		p = strchr(referrer, ':');
-		if (strlen(prot) == 4 && p - referrer == 5)
-			nzFree0(referrer);
-	}
+        p = strchr(referrer, ':');
+        if (strlen(prot) == 4 && p - referrer == 5)
+            nzFree0(referrer);
+    }
 // We keep the same referrer even after redirections, which I think is right.
 // That's why it's here instead of inside the loop.
-	curlret = curl_easy_setopt(h, CURLOPT_REFERER, referrer);
-	if (curlret != CURLE_OK)
-		goto curl_fail;
+    curlret = curl_easy_setopt(h, CURLOPT_REFERER, referrer);
+    if (curlret != CURLE_OK)
+        goto curl_fail;
 
 // look for custom headers from the calling function
-	if (g->custom_h) {
-		const char *u, *v;
-		u = g->custom_h;
-		while (*u) {
-			int d;
-			char *w;
-			v = strchr(u, '\n');
-			if (!v)
-				break;
-			d = v - u;
-			w = allocMem(d + 1);
-			memcpy(w, u, d);
-			w[d] = 0;
-			custom_headers = curl_slist_append(custom_headers, w);
-			if (custom_headers == NULL)
-				i_printfExit(MSG_NoMem);
-			debugPrint(4, "custom %s", w);
-			nzFree(w);
-			u = v + 1;
-		}
-	}
+    if (g->custom_h) {
+        const char *u, *v;
+        u = g->custom_h;
+        while (*u) {
+            int d;
+            char *w;
+            v = strchr(u, '\n');
+            if (!v)
+                break;
+            d = v - u;
+            w = allocMem(d + 1);
+            memcpy(w, u, d);
+            w[d] = 0;
+            custom_headers = curl_slist_append(custom_headers, w);
+            if (custom_headers == NULL)
+                i_printfExit(MSG_NoMem);
+            debugPrint(4, "custom %s", w);
+            nzFree(w);
+            u = v + 1;
+        }
+    }
 
-	curlret = curl_easy_setopt(h, CURLOPT_HTTPHEADER, custom_headers);
-	if (curlret != CURLE_OK)
-		goto curl_fail;
-	curlret = setCurlURL(h, g->urlcopy);
-	if (curlret != CURLE_OK)
-		goto curl_fail;
+    curlret = curl_easy_setopt(h, CURLOPT_HTTPHEADER, custom_headers);
+    if (curlret != CURLE_OK)
+        goto curl_fail;
+    curlret = setCurlURL(h, g->urlcopy);
+    if (curlret != CURLE_OK)
+        goto curl_fail;
 
-	/* If we have a username and password, then tell libcurl about it.
-	 * libcurl won't send it to the server unless server gave a 401 response.
-	 * Libcurl selects the most secure form of auth provided by server. */
+    /* If we have a username and password, then tell libcurl about it.
+     * libcurl won't send it to the server unless server gave a 401 response.
+     * Libcurl selects the most secure form of auth provided by server. */
 
-	if (stringEqual(creds_buf, ":"))
-		getUserPass(g->urlcopy, creds_buf, false);
+    if (stringEqual(creds_buf, ":"))
+        getUserPass(g->urlcopy, creds_buf, false);
 // If the URL didn't have user and password, and getUserPass failed,
 // then creds_buf = ":".
-	curlret = curl_easy_setopt(h, CURLOPT_USERPWD, creds_buf);
-	if (curlret != CURLE_OK)
-		goto curl_fail;
+    curlret = curl_easy_setopt(h, CURLOPT_USERPWD, creds_buf);
+    if (curlret != CURLE_OK)
+        goto curl_fail;
 
 /* We are ready to make a transfer.  Here is where it gets complicated.
  * At the top of the loop, we perform the HTTP request.  It may fail entirely
@@ -1166,55 +1166,55 @@ mimestream:
  * password from the user.  If the server accepts the username and password,
  * then add it to the list of authentication records.  */
 
-	still_fetching = true;
+    still_fetching = true;
 
-	if (!post_request && (g->headrequest || presentInCache(g->urlcopy))) {
-		head_request = true;
-		curl_easy_setopt(h, CURLOPT_NOBODY, 1l);
-	}
+    if (!post_request && (g->headrequest || presentInCache(g->urlcopy))) {
+        head_request = true;
+        curl_easy_setopt(h, CURLOPT_NOBODY, 1l);
+    }
 
-	while (still_fetching == true) {
-		char *redir = NULL;
+    while (still_fetching == true) {
+        char *redir = NULL;
 
 // recheck the url after a redirect
-		if (redirect_count && g->pg_ok &&
-		    (cf->mt = mt = findMimeByURL(g->urlcopy, &sxfirst)) &&
-		    !(mt->from_file | mt->down_url) &&
-		    !(mt->outtype && g->playonly)) {
-			curl_easy_cleanup(h);
-			goto mimestream;
-		}
+        if (redirect_count && g->pg_ok &&
+            (cf->mt = mt = findMimeByURL(g->urlcopy, &sxfirst)) &&
+            !(mt->from_file | mt->down_url) &&
+            !(mt->outtype && g->playonly)) {
+            curl_easy_cleanup(h);
+            goto mimestream;
+        }
 
-		if (head_request && g->down_force == 1) {
-			curl_easy_setopt(h, CURLOPT_NOBODY, 0l);
-			head_request = false;
-		}
+        if (head_request && g->down_force == 1) {
+            curl_easy_setopt(h, CURLOPT_NOBODY, 0l);
+            head_request = false;
+        }
 
-		if (g->down_force == 1)
-			truncate0(g->down_file, g->down_fd);
+        if (g->down_force == 1)
+            truncate0(g->down_file, g->down_fd);
 
 perform:
-		g->is_http = g->cacheable = true;
-		if(local2) {
-			g->buffer = initString(&g->length);
-			g->headers = initString(&g->headers_len);
-			g->code = 200;
-			if(head_request) {
-				curlret = CURLE_OK;
-			} else {
-				curlret = CURLE_COULDNT_CONNECT;
-				i_puts(MSG_NotInCache);
-			}
-		} else {
-			curlret = fetch_internet(g);
-		}
+        g->is_http = g->cacheable = true;
+        if(local2) {
+            g->buffer = initString(&g->length);
+            g->headers = initString(&g->headers_len);
+            g->code = 200;
+            if(head_request) {
+                curlret = CURLE_OK;
+            } else {
+                curlret = CURLE_COULDNT_CONNECT;
+                i_puts(MSG_NotInCache);
+            }
+        } else {
+            curlret = fetch_internet(g);
+        }
 
-		if (g->down_state == 6) {
+        if (g->down_state == 6) {
 // Header has indicated a plugin by content type or protocol or suffix.
-			curl_easy_cleanup(h);
-			mt = cf->mt;
-			goto mimestream;
-		}
+            curl_easy_cleanup(h);
+            mt = cf->mt;
+            goto mimestream;
+        }
 
 /*********************************************************************
 If the desired file is in cache for some reason, and we issued the head request,
@@ -1228,42 +1228,42 @@ We don't generally store our downloaded files in cache anyways,
 they go where they go, so this doesn't come up very often.
 *********************************************************************/
 
-		if (head_request) {
-			if (g->down_state == 1) {
-				setup_download(g);
+        if (head_request) {
+            if (g->down_state == 1) {
+                setup_download(g);
 /* now we have our answer */
-			}
+            }
 
-			if (g->down_state != 0) {
-				curl_easy_setopt(h, CURLOPT_NOBODY, 0l);
-				head_request = false;
-				debugPrint(3, "switch to get for download %d",
-					   g->down_state);
-			}
+            if (g->down_state != 0) {
+                curl_easy_setopt(h, CURLOPT_NOBODY, 0l);
+                head_request = false;
+                debugPrint(3, "switch to get for download %d",
+                       g->down_state);
+            }
 
-			if (g->down_state == 2) {
-				curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE,
-						  &g->code);
-				if (g->code == 200)
-					goto perform;
-				g->down_state = 0;
-			}
-		}
+            if (g->down_state == 2) {
+                curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE,
+                          &g->code);
+                if (g->code == 200)
+                    goto perform;
+                g->down_state = 0;
+            }
+        }
 
-		if (g->down_state == 5) {
+        if (g->down_state == 5) {
 // user has directed a download of this file in the background.
 // We spawn a thread to do this, then return, but g could go away
 // before the child thread has a chance to read its contents.
-			static struct i_get g0;
-			pthread_t tid;
-			nzFree0(g->buffer);
-			g->length = 0;
-			g0 = *g;	// structure copy
-			if (custom_headers)
-				curl_slist_free_all(custom_headers);
-			curl_easy_cleanup(h);
-			nzFree(postb);
-			nzFree(referrer);
+            static struct i_get g0;
+            pthread_t tid;
+            nzFree0(g->buffer);
+            g->length = 0;
+            g0 = *g; // structure copy
+            if (custom_headers)
+                curl_slist_free_all(custom_headers);
+            curl_easy_cleanup(h);
+            nzFree(postb);
+            nzFree(referrer);
 
 /*********************************************************************
 Here's a corner case. Download www.foo.bar/bas in the background.
@@ -1278,270 +1278,270 @@ which is the only reason we might need to do this.
 Don't forget to free it in i_get_free().
 *********************************************************************/
 
-			g0.misprot = cloneString(g0.url);
-			g0.url = g0.misprot;
-			pthread_create(&tid, NULL, httpConnectBack1,
-				       (void *)&g0);
+            g0.misprot = cloneString(g0.url);
+            g0.url = g0.misprot;
+            pthread_create(&tid, NULL, httpConnectBack1,
+                       (void *)&g0);
 // I will assume the thread was created.
 // Don't call i_get_free(g); the child thread is using those strings.
-			return true;
-		}
+            return true;
+        }
 
-		if (g->down_state == 3 || g->down_state == -1) {
-			i_get_free(g, true);
-			curl_easy_cleanup(h);
-			nzFree(referrer);
-			return false;
-		}
+        if (g->down_state == 3 || g->down_state == -1) {
+            i_get_free(g, true);
+            curl_easy_cleanup(h);
+            nzFree(referrer);
+            return false;
+        }
 
-		if (g->down_state == 4) {
-			bool r = true;
-			if (curlret != CURLE_OK) {
-				r = false;
-				ebcurl_setError(curlret, g->urlcopy, 1,
-						g->error);
-			} else {
-				curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE,
-						  &(g->code));
-				if (g->code != 200) {
-					r = false;
-				} else {
-					i_printf(MSG_DownSuccess);
-					printf(": %s\n", g->down_file2);
-				}
-			}
-			if (custom_headers)
-				curl_slist_free_all(custom_headers);
-			curl_easy_cleanup(h);
-			nzFree(postb);
-			nzFree(referrer);
-			i_get_free(g, true);
-			return r;
-		}
+        if (g->down_state == 4) {
+            bool r = true;
+            if (curlret != CURLE_OK) {
+                r = false;
+                ebcurl_setError(curlret, g->urlcopy, 1,
+                        g->error);
+            } else {
+                curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE,
+                          &(g->code));
+                if (g->code != 200) {
+                    r = false;
+                } else {
+                    i_printf(MSG_DownSuccess);
+                    printf(": %s\n", g->down_file2);
+                }
+            }
+            if (custom_headers)
+                curl_slist_free_all(custom_headers);
+            curl_easy_cleanup(h);
+            nzFree(postb);
+            nzFree(referrer);
+            i_get_free(g, true);
+            return r;
+        }
 
-		if (g->length >= CHUNKSIZE && showProgress == 'd'
-		    && !g->down_force)
-			nl();	// We printed dots, so terminate with newline
+        if (g->length >= CHUNKSIZE && showProgress == 'd'
+            && !g->down_force)
+            nl(); // We printed dots, so terminate with newline
 
-		if (g->down_state == 2) {
-			close(g->down_fd);
-			i_get_free(g, true);
-			setError(curlret ? MSG_DownAbort : MSG_DownSuccess);
-			curl_easy_cleanup(h);
-			nzFree(referrer);
-			return false;
-		}
+        if (g->down_state == 2) {
+            close(g->down_fd);
+            i_get_free(g, true);
+            setError(curlret ? MSG_DownAbort : MSG_DownSuccess);
+            curl_easy_cleanup(h);
+            nzFree(referrer);
+            return false;
+        }
 
-		if (curlret != CURLE_OK) {
-			if (!head_request || g->headrequest)
-				goto curl_fail;
-			ebcurl_setError(curlret, g->urlcopy, 1, g->error);
-			debugPrint(3, "switch from head to get");
-			curl_easy_setopt(h, CURLOPT_NOBODY, 0l);
-			head_request = false;
-			goto perform;
-		}
+        if (curlret != CURLE_OK) {
+            if (!head_request || g->headrequest)
+                goto curl_fail;
+            ebcurl_setError(curlret, g->urlcopy, 1, g->error);
+            debugPrint(3, "switch from head to get");
+            curl_easy_setopt(h, CURLOPT_NOBODY, 0l);
+            head_request = false;
+            goto perform;
+        }
 // get http code
-		if(!local2)
-			curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &g->code);
-		if (curlret != CURLE_OK)
-			goto curl_fail;
+        if(!local2)
+            curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &g->code);
+        if (curlret != CURLE_OK)
+            goto curl_fail;
 
-		if (g->tsn)
-			debugPrint(3, "thread %d http code %ld", g->tsn,
-				   g->code);
-		else
-			debugPrint(3, "http code %ld", g->code);
+        if (g->tsn)
+            debugPrint(3, "thread %d http code %ld", g->tsn,
+                   g->code);
+        else
+            debugPrint(3, "http code %ld", g->code);
 
 /* refresh header is an alternate form of redirection */
-		if (g->newloc && g->newloc_d >= 0) {
-			if (shortRefreshDelay(g->newloc, g->newloc_d)) {
-				g->code = 302;
-			} else {
-				nzFree0(g->newloc);
-			}
-		}
+        if (g->newloc && g->newloc_d >= 0) {
+            if (shortRefreshDelay(g->newloc, g->newloc_d)) {
+                g->code = 302;
+            } else {
+                nzFree0(g->newloc);
+            }
+        }
 
-		redir = g->newloc;
-		g->newloc = 0;
+        redir = g->newloc;
+        g->newloc = 0;
 
-		if (allowRedirection &&
-		    ((g->code >= 301 && g->code <= 303) ||
-		     (g->code >= 307 && g->code <= 308))) {
-			if (redir) {
-				char *new_redir = resolveURL(g->urlcopy, redir);
-				nzFree(redir);
-				redir = new_redir;
-			}
-			still_fetching = false;
-			if (redir == NULL) {
-				/* Redirected, but we don't know where to go. */
-				i_printf(MSG_RedirectNoURL, g->code);
-				transfer_status = true;
-			} else if (redirect_count >= 10) {
-				i_puts(MSG_RedirectMany);
-				transfer_status = true;
-				nzFree(redir);
-			} else {	/* redirection looks good. */
-				strcpy(creds_buf, ":");	/* Flush stale data. */
-				nzFree(g->urlcopy);
-				g->urlcopy = redir;
-				g->urlcopy_l = strlen(g->urlcopy);
-				redir = NULL;
+        if (allowRedirection &&
+            ((g->code >= 301 && g->code <= 303) ||
+             (g->code >= 307 && g->code <= 308))) {
+            if (redir) {
+                char *new_redir = resolveURL(g->urlcopy, redir);
+                nzFree(redir);
+                redir = new_redir;
+            }
+            still_fetching = false;
+            if (redir == NULL) {
+                /* Redirected, but we don't know where to go. */
+                i_printf(MSG_RedirectNoURL, g->code);
+                transfer_status = true;
+            } else if (redirect_count >= 10) {
+                i_puts(MSG_RedirectMany);
+                transfer_status = true;
+                nzFree(redir);
+            } else {    /* redirection looks good. */
+                strcpy(creds_buf, ":"); /* Flush stale data. */
+                nzFree(g->urlcopy);
+                g->urlcopy = redir;
+                g->urlcopy_l = strlen(g->urlcopy);
+                redir = NULL;
 
 /* Convert POST request to GET request after redirection. */
 /* This should only be done for 301 through 303 */
-				if (g->code < 307) {
-					curl_easy_setopt(h, CURLOPT_HTTPGET, 1l);
-					post_request = false;
-				}
+                if (g->code < 307) {
+                    curl_easy_setopt(h, CURLOPT_HTTPGET, 1l);
+                    post_request = false;
+                }
 /* I think there is more work to do for 307 308,
  * pasting the prior post string onto the new URL. Not sure about this. */
 
-				getUserPass(g->urlcopy, creds_buf, false);
-				curlret =
-				    curl_easy_setopt(h, CURLOPT_USERPWD,
-						     creds_buf);
-				if (curlret != CURLE_OK)
-					goto curl_fail;
+                getUserPass(g->urlcopy, creds_buf, false);
+                curlret =
+                    curl_easy_setopt(h, CURLOPT_USERPWD,
+                             creds_buf);
+                if (curlret != CURLE_OK)
+                    goto curl_fail;
 
-				curlret = setCurlURL(h, g->urlcopy);
-				if (curlret != CURLE_OK)
-					goto curl_fail;
+                curlret = setCurlURL(h, g->urlcopy);
+                if (curlret != CURLE_OK)
+                    goto curl_fail;
 
-				if (!post_request && (g->headrequest || presentInCache(g->urlcopy))) {
-					head_request = true;
-					curl_easy_setopt(h, CURLOPT_NOBODY, 1l);
-				}
+                if (!post_request && (g->headrequest || presentInCache(g->urlcopy))) {
+                    head_request = true;
+                    curl_easy_setopt(h, CURLOPT_NOBODY, 1l);
+                }
 // This is unusual in that we're using the i_get structure again,
 // so we need to reset some parts of it and not others.
-				nzFree0(g->buffer);
+                nzFree0(g->buffer);
 // This 302 redirection could set content type = application/binary,
 // which in turn sets state = 1, which is ignored since 302 takes precedence.
 // So state might still be 1, set it back to 0.
-				g->down_state = 0;
-				g->code = 0;
-				reset_header_state(g);
-				++redirect_count;
-				still_fetching = true;
-				debugPrint(2, "redirect %s", g->urlcopy);
-			}
-		}
+                g->down_state = 0;
+                g->code = 0;
+                reset_header_state(g);
+                ++redirect_count;
+                still_fetching = true;
+                debugPrint(2, "redirect %s", g->urlcopy);
+            }
+        }
 
-		else if (g->code == 401 && !proceed_unauthenticated) {
-			bool got_creds = false;
+        else if (g->code == 401 && !proceed_unauthenticated) {
+            bool got_creds = false;
 
-			/* only try realm on first try - prevents loop */
-			if (stringEqual(creds_buf, ":"))
-				got_creds =
-				    getUserPassRealm(g->urlcopy, creds_buf,
-						     g->auth_realm);
-			if (!got_creds && g->foreground) {
-				i_printf(MSG_AuthRequired, g->urlcopy,
-					 g->auth_realm);
-				nl();
-				got_creds = read_credentials(creds_buf);
-			}
-			if (got_creds && g->foreground)
-				addWebAuthorization(g->urlcopy, creds_buf,
-						    false, g->auth_realm);
-			if (got_creds) {
-				curl_easy_setopt(h, CURLOPT_USERPWD, creds_buf);
-				nzFree0(g->buffer);
-				g->length = 0;
-			} else {
+            /* only try realm on first try - prevents loop */
+            if (stringEqual(creds_buf, ":"))
+                got_creds =
+                    getUserPassRealm(g->urlcopy, creds_buf,
+                             g->auth_realm);
+            if (!got_creds && g->foreground) {
+                i_printf(MSG_AuthRequired, g->urlcopy,
+                     g->auth_realm);
+                nl();
+                got_creds = read_credentials(creds_buf);
+            }
+            if (got_creds && g->foreground)
+                addWebAuthorization(g->urlcopy, creds_buf,
+                            false, g->auth_realm);
+            if (got_creds) {
+                curl_easy_setopt(h, CURLOPT_USERPWD, creds_buf);
+                nzFree0(g->buffer);
+                g->length = 0;
+            } else {
 /* User aborted the login process, try and at least get something. */
-				proceed_unauthenticated = true;
-			}
-		} else {	/* not redirect, not 401 */
-			if (head_request) {
-				if(g->headrequest) {
-					nzFree0(g->buffer);
-					g->length = 0;
-					nzFree0(referrer);
-					curlret = CURLE_OK;
-					transfer_status = true;
-					break;
-				}
-				if (fetchCache
-				    (g->urlcopy, g->etag, g->modtime, local2,
-				     &cacheData, &cacheDataLen)) {
-					nzFree(g->buffer);
-					g->buffer = cacheData;
-					g->length = cacheDataLen;
-					still_fetching = false;
-					transfer_status = true;
-				} else {
+                proceed_unauthenticated = true;
+            }
+        } else {    /* not redirect, not 401 */
+            if (head_request) {
+                if(g->headrequest) {
+                    nzFree0(g->buffer);
+                    g->length = 0;
+                    nzFree0(referrer);
+                    curlret = CURLE_OK;
+                    transfer_status = true;
+                    break;
+                }
+                if (fetchCache
+                    (g->urlcopy, g->etag, g->modtime, local2,
+                     &cacheData, &cacheDataLen)) {
+                    nzFree(g->buffer);
+                    g->buffer = cacheData;
+                    g->length = cacheDataLen;
+                    still_fetching = false;
+                    transfer_status = true;
+                } else {
 /* Back through the loop,
  * now doing GET rather than HEAD. */
-					curl_easy_setopt(h, CURLOPT_NOBODY, 0l);
-					head_request = false;
-					--redirect_count;
-				}
-			} else {
-				if (g->code == 200 && g->cacheable &&
-				    (g->modtime || g->etag) &&
-				    g->down_state == 0)
-					storeCache(g->urlcopy, g->etag,
-						   g->modtime, g->buffer,
-						   (int)g->length);
-				still_fetching = false;
-				transfer_status = true;
-			}
-		}
-	}
+                    curl_easy_setopt(h, CURLOPT_NOBODY, 0l);
+                    head_request = false;
+                    --redirect_count;
+                }
+            } else {
+                if (g->code == 200 && g->cacheable &&
+                    (g->modtime || g->etag) &&
+                    g->down_state == 0)
+                    storeCache(g->urlcopy, g->etag,
+                           g->modtime, g->buffer,
+                           (int)g->length);
+                still_fetching = false;
+                transfer_status = true;
+            }
+        }
+    }
 
 curl_fail:
-	if (custom_headers)
-		curl_slist_free_all(custom_headers);
-	curl_easy_cleanup(h);
-	nzFree(postb);
+    if (custom_headers)
+        curl_slist_free_all(custom_headers);
+    curl_easy_cleanup(h);
+    nzFree(postb);
 
-	if (curlret != CURLE_OK) {
-		ebcurl_setError(curlret, g->urlcopy, (g->foreground ? 0 : 1),
-				g->error);
-		nzFree(referrer);
-		i_get_free(g, true);
-		return false;
-	}
+    if (curlret != CURLE_OK) {
+        ebcurl_setError(curlret, g->urlcopy, (g->foreground ? 0 : 1),
+                g->error);
+        nzFree(referrer);
+        i_get_free(g, true);
+        return false;
+    }
 
-	if (!transfer_status) {
-		nzFree(referrer);
-		i_get_free(g, true);
-		return false;
-	}
+    if (!transfer_status) {
+        nzFree(referrer);
+        i_get_free(g, true);
+        return false;
+    }
 
 // 200 ok 201 created 202 accepted 203 response may have been changed in some way 204 no content nostack
 // This is just printing the warning / error.
 // code outside the "ok" range, and foreground or db3
-	if ((g->code < 200 || g->code > 204 || g->code == 203) &&
-	     (g->foreground || debugLevel >= 3))
-		i_printf(MSG_HTTPError,
-			 g->code, message_for_response_code(g->code));
+    if ((g->code < 200 || g->code > 204 || g->code == 203) &&
+         (g->foreground || debugLevel >= 3))
+        i_printf(MSG_HTTPError,
+             g->code, message_for_response_code(g->code));
 
 // with lopping off post data, or encoding the url,
 // it's easier to just assume the name has changed,
 // even if there is no redirection.
-	g->cfn = g->urlcopy;
-	g->urlcopy = 0;
+    g->cfn = g->urlcopy;
+    g->urlcopy = 0;
 
 /* see if http header has set the filename */
-	if (g->cdfn) {
-		nzFree(g->cfn);
-		g->cfn = g->cdfn;
-		g->cdfn = NULL;
-	}
+    if (g->cdfn) {
+        nzFree(g->cfn);
+        g->cfn = g->cdfn;
+        g->cdfn = NULL;
+    }
 
-	if (g->headers_p) {
-		nzFree(*g->headers_p);
-		*g->headers_p = g->headers;
+    if (g->headers_p) {
+        nzFree(*g->headers_p);
+        *g->headers_p = g->headers;
 // The string is your responsibility now.
-		g->headers = 0;
-	}
+        g->headers = 0;
+    }
 
-	i_get_free(g, false);
-	g->referrer = referrer;
-	return transfer_status;
+    i_get_free(g, false);
+    g->referrer = referrer;
+    return transfer_status;
 }
 
 static int tsn;			// thread sequence number
