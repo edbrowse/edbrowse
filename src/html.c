@@ -4358,6 +4358,13 @@ void delTimers(const Frame *f)
 		jnext = jt->next;
 		if (jt->f == f) {
 			++delcount;
+			if (jt->running) {
+// The handler of this timer is on the stack: it loaded a frame whose
+// script replaced this one. runTimer0() frees the timer afterwards.
+				jt->deleted = true;
+				jt->f = 0;
+				continue;
+			}
 			delFromList(jt);
 			nzFree(jt->backlink);
 			nzFree(jt);
@@ -4510,7 +4517,7 @@ skip_execution:
         jt->tsn, (jt->f ? jt->f->gsn : -1));
 // at debug 3 or higher, keep these around, in case you have to
 // track down an error.
-        if(debugLevel < 3 && jt->backlink)
+        if(debugLevel < 3 && jt->backlink && jt->f)
             delete_property_win(jt->f, jt->backlink);
         t = jt->t;
         delFromList(jt);
