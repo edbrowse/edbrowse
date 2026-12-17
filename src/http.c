@@ -3639,15 +3639,13 @@ At some stage this should probably be generalised to take additional fds
 (IRC?) as well. This is here as it calls the curl functions and this keeps that
 separate from the other IO handling code.
 */
-int transferPoll(int *transfers)
+int transferPoll(int timeout, int *transfers)
 {
     struct curl_waitfd stdin_fd;
-    int delay_sec, delay_ms, timeout = webTimeout * 1000;
     stdin_fd.fd = 0;
     stdin_fd.events = CURL_WAIT_POLLIN;
     stdin_fd.revents = 0;
-    if (timerWait(&delay_sec, &delay_ms))
-        timeout = (delay_sec * 1000) + delay_ms;
+    if (timeout > 200) timeout = 200; // make sure we actually poll
     // the curl docs have perform run first so do that
     if (curl_multi_perform(global_multi_handle, transfers) != CURLM_OK) return -2;
     if (curl_multi_poll(
