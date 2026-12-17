@@ -3655,9 +3655,11 @@ int transferPoll(int timeout, int *transfers)
 {
     struct curl_waitfd curl_stdin_fd = {0, CURL_WAIT_POLLIN, 0};
     struct pollfd poll_stdin_fd = {0, POLLIN, 0};
+    int transfering_handles;
     if (curlActive) {
         // the curl docs have perform run first so do that
-        if (curl_multi_perform(global_multi_handle, transfers) != CURLM_OK) return -2;
+        if (curl_multi_perform(global_multi_handle, &transfering_handles) != CURLM_OK) return -2;
+        if (transfers) *transfers = transfering_handles;
         if (curl_multi_poll(
             global_multi_handle, &curl_stdin_fd, 1, timeout, NULL
         ) != CURLM_OK) return -1;
