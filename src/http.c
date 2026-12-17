@@ -93,15 +93,27 @@ libcurl_init_fail:
     i_printfExit(MSG_LibcurlNoInit);
 }
 
+static void handle_cleanup(CURL *h)
+{
+    curl_multi_remove_handle(global_multi_handle, h);
+    curl_easy_cleanup(h);
+}
+
 void eb_curl_global_cleanup(void)
 {
     int i;
+    CURL **handle_ptr;
+    for (
+        handle_ptr = curl_multi_get_handles(global_multi_handle);
+        *handle_ptr;
+        ++handle_ptr
+    ) handle_cleanup(*handle_ptr);
+    curl_multi_cleanup(global_multi_handle);
+    global_multi_handle = NULL;
     curl_easy_cleanup(global_http_handle);
     global_http_handle = NULL;
     curl_share_cleanup(global_share_handle);
     global_share_handle = NULL;
-    curl_multi_cleanup(global_multi_handle);
-    global_multi_handle = NULL;
     curl_global_cleanup();
     for(i = 0; i < CURL_LOCK_DATA_LAST; ++i) pthread_mutex_destroy(&mutexes[i]);
 }
