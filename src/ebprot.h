@@ -251,7 +251,7 @@ CURLcode setCurlURL(CURL * h, const char *url);
 bool frameExpand(bool expand, int ln1, int ln2);
 int frameExpandLine(int ln, Tag *t);
 bool reexpandFrame(void);
-
+int transferPoll(int timeout, int *transfers);
 // sourcefile=main.c
 void ebClose(int n);
 void eeCheck(void);
