@@ -468,8 +468,6 @@ bool ircWrite(void);
 void ircRead(void);
 bool ircSetup(char *line);
 void ircClose(Window *w);
-void ircReadlineControl(void);
-void ircReadlineRelease(void);
 
 // sourcefile=css.c
 void writeShortCache(void);

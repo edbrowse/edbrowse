@@ -3833,264 +3833,262 @@ static char irc_out[4096];
 char *irclog;
 static void ircLoad(void)
 {
-	FILE *f;
-	const char *timestring;
-	int n = cw->dol;
-	char * s1, *s2, *d1, *d2;
+    FILE *f;
+    const char *timestring;
+    int n = cw->dol;
+    char * s1, *s2, *d1, *d2;
 
-	if(!irclog) return; // no log file
-	if(!(f = fopen(irclog, "re"))) return; // cannot open
+    if(!irclog) return; // no log file
+    if(!(f = fopen(irclog, "re"))) return; // cannot open
 
-	while(fgets(irc_in, sizeof(irc_in), f)) {
-		d1 = strrchr(irc_in, '|');
-		if(!d1) continue; // should never happen
-		*d1++ = '\n';
-		time_t stamp = strtoll(d1, &d2, 10);
-		addTextToBuffer((uchar*)irc_in, d1 - irc_in, n, false);
-		++n;
-			nzFree(cw->r_map[n].text);
-		timestring = conciseTime(stamp);
-		if(*d2 != '^') { // prior to the lsc feature
-			cw->r_map[n].text = (uchar*)cloneString(timestring);
-		} else {
-			++ d2;
-			createFormattedString(&s1, "%s^%s", timestring, d2);
-			s2 = strchr(s1, '\n');
-			if(s2) *s2 = 0;
-			cw->r_map[n].text = (uchar*) s1;
-		}
-	}
+    while(fgets(irc_in, sizeof(irc_in), f)) {
+        d1 = strrchr(irc_in, '|');
+        if(!d1) continue; // should never happen
+        *d1++ = '\n';
+        time_t stamp = strtoll(d1, &d2, 10);
+        addTextToBuffer((uchar*)irc_in, d1 - irc_in, n, false);
+        ++n;
+            nzFree(cw->r_map[n].text);
+        timestring = conciseTime(stamp);
+        if(*d2 != '^') { // prior to the lsc feature
+            cw->r_map[n].text = (uchar*)cloneString(timestring);
+        } else {
+            ++ d2;
+            createFormattedString(&s1, "%s^%s", timestring, d2);
+            s2 = strchr(s1, '\n');
+            if(s2) *s2 = 0;
+            cw->r_map[n].text = (uchar*) s1;
+        }
+    }
 
-	fclose(f);
-	cw->dot = n;
+    fclose(f);
+    cw->dot = n;
 }
 
 static void ircSend(const Window *win, char *fmt, ...)
 {
-	int l;
-	va_list ap;
-	va_start(ap, fmt);
-	vsnprintf(irc_out, sizeof(irc_out) - 2, fmt, ap);
-	va_end(ap);
-	l = strlen(irc_out);
-	debugPrint(4, "irco: %s", irc_out);
-	strcpy(irc_out + l, "\r\n");
-	l += 2;
+    int l;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(irc_out, sizeof(irc_out) - 2, fmt, ap);
+    va_end(ap);
+    l = strlen(irc_out);
+    debugPrint(4, "irco: %s", irc_out);
+    strcpy(irc_out + l, "\r\n");
+    l += 2;
 
 // He doesn't check for write failure, -1,
 // If the socket drops we'll see it on our next select or read.
 // We also assume it won't do a  partial write, and then expect us to write
 // the rest - i.e. the entire write will work if the socket is valid.
-	if(win->ircSecure)
-		SSL_write(win->irc_ssl, irc_out, l);
-	else
-		write(win->irc_fd, irc_out, l);
+    if(win->ircSecure)
+        SSL_write(win->irc_ssl, irc_out, l);
+    else
+        write(win->irc_fd, irc_out, l);
 }
 
 // chomp c and return pointer after c
 static char*ircChomp(char *s, char c)
 {
-	while(*s != c && *s != '\0')
-		s++;
-	if(*s != '\0')
-		*s++ = '\0';
-	return s;
+    while(*s != c && *s != '\0')
+        s++;
+    if(*s != '\0')
+        *s++ = '\0';
+    return s;
 }
 
 static char * ircEat(char *s, int (*p)(int), int r)
 {
 // this use to be s, I think it's a bug, I changed it to *s
-	while(*s != '\0' && p(*s) == r)
-		s++;
-	return s;
+    while(*s != '\0' && p(*s) == r) s++;
+    return s;
 }
 
 // This uses addTextToBuffer to place the line, and so,
 // cw has to be set to the receiving window.
 static void ircAddLine(const char *channel, bool show, bool priv, const char *fmt, ...)
 {
-	unsigned l1, l2;
-	int n = cw->dol;
-	char *ch;
-	va_list ap;
-	va_start(ap, fmt);
-	vsnprintf(irc_out, sizeof irc_out - 1, fmt, ap);
-	va_end(ap);
-	strcat(irc_out, "\n");
+    unsigned l1, l2;
+    int n = cw->dol;
+    char *ch;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(irc_out, sizeof irc_out - 1, fmt, ap);
+    va_end(ap);
+    strcat(irc_out, "\n");
 // If leading > I will assume it's a system message,
 // and it's annoying to see the system name before each one of these.
 // If you happen to send out a message that starts with >, well then, false positive.
-	if(channel && show && irc_out[0] != '>') {
+    if(channel && show && irc_out[0] != '>') {
 // only if there's room, which there should be!
-		l1 = strlen(channel), l2 = strlen(irc_out);
-		if(l1 + l2 + 1 < sizeof irc_out) {
-			strmove(irc_out + l1, irc_out);
-			memcpy(irc_out, channel, l1);
-		}
-	}
+        l1 = strlen(channel), l2 = strlen(irc_out);
+        if(l1 + l2 + 1 < sizeof irc_out) {
+            strmove(irc_out + l1, irc_out);
+            memcpy(irc_out, channel, l1);
+        }
+    }
 
-	if(!channel) goto regular; // should not happen
+    if(!channel) goto regular; // should not happen
 
-	if(strncmp(irc_out, ">< JOIN (", 9) &&
-	strncmp(irc_out, ">< PART (", 9) &&
-	strncmp(irc_out, ">< QUIT (", 9)) goto regular;
-	if(debugLevel < 2) return;
+    if(strncmp(irc_out, ">< JOIN (", 9) &&
+      strncmp(irc_out, ">< PART (", 9) &&
+      strncmp(irc_out, ">< QUIT (", 9)) goto regular;
+    if(debugLevel < 2) return;
 // get rid of extraneous stuff after (
-	if(irc_out[3] == 'J' &&
-	(ch = strchr(irc_out, '#'))) {
-		strmove(irc_out + 9, ch);
-		ch = strpbrk(irc_out, ")\n");
-		if(ch) strcpy(ch, ") \n");
-	} else {
-		irc_out[8] = '\n';
-		irc_out[9] = 0;
-	}
-	l1 = strlen(channel), l2 = strlen(irc_out);
-	if(l1 + l2 < sizeof irc_out) {
-		strcpy(irc_out + l2 - 1, channel);
-		strcat(irc_out, "\n");
-	}
+    if(irc_out[3] == 'J' &&
+      (ch = strchr(irc_out, '#'))) {
+        strmove(irc_out + 9, ch);
+        ch = strpbrk(irc_out, ")\n");
+        if(ch) strcpy(ch, ") \n");
+    } else {
+        irc_out[8] = '\n';
+        irc_out[9] = 0;
+    }
+    l1 = strlen(channel), l2 = strlen(irc_out);
+    if(l1 + l2 < sizeof irc_out) {
+        strcpy(irc_out + l2 - 1, channel);
+        strcat(irc_out, "\n");
+    }
 
 regular: ;
-	char *a1 = strchr(irc_out, '<');
-	char *a2 = strchr(irc_out, '>');
-	char *a3 = strstr(irc_out, "\01ACTION");
-	l2 = strlen(irc_out);
-	if(l2 < 2) l2 = 2;
-	char *a4 = irc_out + l2 - 2;
-	if(a1 && a2 && a3 && a1 < a2 && a2 < a3 && a3 < a4 && *a4 == '\01') {
+    char *a1 = strchr(irc_out, '<');
+    char *a2 = strchr(irc_out, '>');
+    char *a3 = strstr(irc_out, "\01ACTION");
+    l2 = strlen(irc_out);
+    if(l2 < 2) l2 = 2;
+    char *a4 = irc_out + l2 - 2;
+    if(a1 && a2 && a3 && a1 < a2 && a2 < a3 && a3 < a4 && *a4 == '\01') {
 // indicate an action.
-		strmove(a4, a4+1);
-		a3 += 7;
-		skipWhite2(&a3);
-		*a2++ = ' ';
-		strmove(a2, a3);
-		if(a1 == irc_out)
-			strmove(a1, a1 + 1);
-		else *a1 = ' ';
-	}
-	l2 = strlen(irc_out);
-	if(priv && l2 < sizeof(irc_out) - 1)
-		strmove(irc_out + 1, irc_out), irc_out[0] = '*', ++l2;
-	addTextToBuffer((uchar*)irc_out, l2, n, false);
+        strmove(a4, a4+1);
+        a3 += 7;
+        skipWhite2(&a3);
+        *a2++ = ' ';
+        strmove(a2, a3);
+        if(a1 == irc_out)
+            strmove(a1, a1 + 1);
+        else *a1 = ' ';
+    }
+    l2 = strlen(irc_out);
+    if(priv && l2 < sizeof(irc_out) - 1)
+        strmove(irc_out + 1, irc_out), irc_out[0] = '*', ++l2;
+    addTextToBuffer((uchar*)irc_out, l2, n, false);
 
 // This put the current time on the back side, via the function addToMap(),
 // find it and add the channel.
-	++n;
-	char *t = (char*)cw->r_map[n].text;
-	if(irc_out[0] == '>') channel = "system";
-	if(channel && t && *t) {
-		unsigned k1 = strlen(t), k2 = strlen(channel);
-		t = realloc(t, k1 + k2 + 2);
-		strcat(t, "^");
-		strcat(t, channel);
-		cw->r_map[n].text = (uchar*)t;
-	}
+    ++n;
+    char *t = (char*)cw->r_map[n].text;
+    if(irc_out[0] == '>') channel = "system";
+    if(channel && t && *t) {
+        unsigned k1 = strlen(t), k2 = strlen(channel);
+        t = realloc(t, k1 + k2 + 2);
+        strcat(t, "^");
+        strcat(t, channel);
+        cw->r_map[n].text = (uchar*)t;
+    }
 
 // opening the log every time is a bit inefficient, but this doesn't
 // happen very often.
-	FILE *f;
-	if(irclog && (f = fopen(irclog, "ae"))) {
-		time_t now;
-		time(&now);
+    FILE *f;
+    if(irclog && (f = fopen(irclog, "ae"))) {
+        time_t now;
+        time(&now);
 // chop off \n so we can add in the time stamp
-		irc_out[l2 - 1] = 0;
-		fprintf(f, "%s|%lld", irc_out, (long long)now);
-		if(channel) fprintf(f, "^%s", channel);
-		fprintf(f, "\n");
-		fclose(f);
-	}
+        irc_out[l2 - 1] = 0;
+        fprintf(f, "%s|%lld", irc_out, (long long)now);
+        if(channel) fprintf(f, "^%s", channel);
+        fprintf(f, "\n");
+        fclose(f);
+    }
 }
 
 static void ircPrepLine(Window *win, Window *wout, char *line)
 {
-	Window *save_cw;
-	char *usr, *par, *txt;
-	usr = win->f0.hbase;
-	if(!line) return;
+    Window *save_cw;
+    char *usr, *par, *txt;
+    usr = win->f0.hbase;
+    if(!line) return;
 // lines come in from irc ending in crlf
-	ircChomp(line, '\r');
-	if(!line[0]) return;
-	debugPrint(4, "irci: %s", line);
-	if(line[0] == ':') {
-		usr = line + 1;
-		line = ircChomp(usr, ' ');
-		if(line[0] == '\0')
-			return;
-		ircChomp(usr, '!');
-	}
-	par = ircChomp(line, ' ');
-	txt = ircChomp(par, ':');
-	trimWhite(par);
-	if(stringEqual("PONG", line)) {
-		debugPrint(3, "pong back");
-		return;
-	}
-	if(!wout) return; // should never happen
+    ircChomp(line, '\r');
+    if(!line[0]) return;
+    debugPrint(4, "irci: %s", line);
+    if(line[0] == ':') {
+        usr = line + 1;
+        line = ircChomp(usr, ' ');
+        if(line[0] == '\0') return;
+        ircChomp(usr, '!');
+    }
+    par = ircChomp(line, ' ');
+    txt = ircChomp(par, ':');
+    trimWhite(par);
+    if(stringEqual("PONG", line)) {
+        debugPrint(3, "pong back");
+        return;
+    }
+    if(!wout) return; // should never happen
 // going to call ircAddLine below
-	save_cw = cw, cw = wout;
-	if(stringEqual("PRIVMSG", line)) {
-		ircAddLine(par, win->showchan,
+    save_cw = cw, cw = wout;
+    if(stringEqual("PRIVMSG", line)) {
+        ircAddLine(par, win->showchan,
 // I hope this is a valid test for you as recipient, hence a private message
-		stringEqual(par, win->ircNick),
-		"<%s> %s", usr, txt);
-	} else if(stringEqual("PING", line)) {
-		debugPrint(3, "ping pong %s", txt);
-		ircSend(win, "PONG %s", txt);
-	} else {
-		ircAddLine(usr, win->showchan, false, ">< %s (%s): %s", line, par, txt);
-		if(stringEqual("NICK", line) && stringEqual(usr, win->ircNick)) {
-			nzFree(win->ircNick);
-			win->ircNick = cloneString(txt);
-		}
-	}
-	cw = save_cw;
+        stringEqual(par, win->ircNick),
+        "<%s> %s", usr, txt);
+    } else if(stringEqual("PING", line)) {
+        debugPrint(3, "ping pong %s", txt);
+        ircSend(win, "PONG %s", txt);
+    } else {
+        ircAddLine(usr, win->showchan, false, ">< %s (%s): %s", line, par, txt);
+        if(stringEqual("NICK", line) && stringEqual(usr, win->ircNick)) {
+            nzFree(win->ircNick);
+            win->ircNick = cloneString(txt);
+        }
+    }
+    cw = save_cw;
 }
 
 // cw is input window
 static void ircMessage(Window *wout, const char *receiver, const char *msg)
 {
-	Window *win = cw;
-	bool actionflag = false;
-	if(!receiver) {
-		debugPrint(1, "No receiver to send to");
-		return;
-	}
+    Window *win = cw;
+    bool actionflag = false;
+    if(!receiver) {
+        debugPrint(1, "No receiver to send to");
+        return;
+    }
 // translate :me
-	if((msg[0] == ':' || msg[0] == '/') &&
-	!strncmp(msg + 1, "me ", 3))
-		actionflag = true;
-	cw = wout;
-	if(!actionflag)
-		ircAddLine(receiver, win->showchan, false, "<%s> %s",
-		(win->ircNick ? win->ircNick : emptyString), msg);
-	else if(receiver && win->showchan)
-		ircAddLine(receiver, win->showchan, false, " %s %s",
-		(win->ircNick ? win->ircNick : emptyString), msg + 4);
-	else
-		ircAddLine(receiver, win->showchan, false, "%s %s",
-		(win->ircNick ? win->ircNick : emptyString), msg + 4);
-	cw = win;
-	if(actionflag)
-		ircSend(win, "PRIVMSG %s :\01ACTION %s\01", receiver, msg + 4);
-	else
-		ircSend(win, "PRIVMSG %s :%s", receiver, msg);
+    if((msg[0] == ':' || msg[0] == '/') &&
+    !strncmp(msg + 1, "me ", 3))
+        actionflag = true;
+    cw = wout;
+    if(!actionflag)
+        ircAddLine(receiver, win->showchan, false, "<%s> %s",
+        (win->ircNick ? win->ircNick : emptyString), msg);
+    else if(receiver && win->showchan)
+        ircAddLine(receiver, win->showchan, false, " %s %s",
+        (win->ircNick ? win->ircNick : emptyString), msg + 4);
+    else
+        ircAddLine(receiver, win->showchan, false, "%s %s",
+        (win->ircNick ? win->ircNick : emptyString), msg + 4);
+    cw = win;
+    if(actionflag)
+        ircSend(win, "PRIVMSG %s :\01ACTION %s\01", receiver, msg + 4);
+    else
+        ircSend(win, "PRIVMSG %s :%s", receiver, msg);
 }
 
 // Set the channel on the input side, but it affects the file name on the output side
 // parameter is input window
 static void ircSetChannel(Window *w, const char *channel)
 {
-	Window *w2;
-	char *p;
-	const char *channel0 = (channel ? channel : "irc");
-	nzFree(w->ircChannel), w->ircChannel = cloneString(channel);
-	nzFree(w->f0.fileName);
-	p = allocMem(strlen(channel0) + 6);
-	sprintf(p, "%s send", channel0);
-	w->f0.fileName = p;
-	w2 = sessionList[w->ircOther].lw;
-	if(w2) ircSetFileName(w2);
+    Window *w2;
+    char *p;
+    const char *channel0 = (channel ? channel : "irc");
+    nzFree(w->ircChannel), w->ircChannel = cloneString(channel);
+    nzFree(w->f0.fileName);
+    p = allocMem(strlen(channel0) + 6);
+    sprintf(p, "%s send", channel0);
+    w->f0.fileName = p;
+    w2 = sessionList[w->ircOther].lw;
+    if(w2) ircSetFileName(w2);
 }
 
 // parameter is output window
@@ -4143,8 +4141,7 @@ char **p1, char **p2)
 static void ircPrepSend(Window *win, Window *wout, char *s)
 {
     char c, *p, *r1, *r2;
-    if(s[0] == '\0')
-        return;
+    if(s[0] == '\0') return;
     ircChomp(s, '\n');
     if(s[0] != ':' ||
     !strncmp(s, ":me ", 4)) {
@@ -4251,8 +4248,7 @@ top:
     rc = select(fd + 1, &rd, 0, 0, &tv);
     if(rc < 0) {
 // did somebody hit ^c and precisely the wrong time?
-        if(errno == EINTR)
-            return;
+        if(errno == EINTR) return;
 // some other inexplicable error
         emsg = " irc select error";
         goto teardown;
@@ -4328,208 +4324,150 @@ teardown:
 
 void ircRead(void)
 {
-	int i;
-	time(&ircNow);
-	for(i = 1; i <= maxSession; ++i) {
-		Window *lw = sessionList[i].lw;
-		if(lw && lw->irciMode)
-			ircRead0(lw);
-	}
+    int i;
+    time(&ircNow);
+    for(i = 1; i <= maxSession; ++i) {
+        Window *lw = sessionList[i].lw;
+        if(lw && lw->irciMode)
+            ircRead0(lw);
+    }
 }
 
 bool ircSetup(char *line)
 {
-	int cxin, cxout, fd;
-	Window *win, *wout;
-	char *domain, *nick, *password, *join, *p;
-	int port = 6667;
-	int l;
-	line += 3;
-	if(!*line) goto usage;
-	spaceCrunch(line, true, false);
-	if(!isdigitByte(*line)) goto usage;
-	cxin = strtol(line, &line, 10);
-	if(cxin < 0 || *line != ' ') goto usage;
-	++line;
-	if(!isdigitByte(*line)) goto usage;
-	cxout = strtol(line, &line, 10);
-	if(cxout < 0 || *line != ' ') goto usage;
-	++line;
-	if(!cxin || !cxout) {
-		setError(MSG_Session0);
-		return false;
-	}
-	if(cxin >= MAXSESSION) {
-		setError(MSG_SessionHigh, cxin, MAXSESSION - 1);
-		return false;
-	}
-	if(cxout >= MAXSESSION) {
-		setError(MSG_SessionHigh, cxout, MAXSESSION - 1);
-		return false;
-	}
-	if(cxin == cxout) {
-		setError(MSG_IrcCompat, cxout);
-		return false;
-	}
-	win = sessionList[cxin].lw;
-	if(!win) {
-		sideBuffer(cxin, emptyString, 0, 0);
-		win = sessionList[cxin].lw;
-	} else if(win->sqlMode | win->binMode | win->dirMode | win->browseMode | win->irciMode | win->ircoMode | win->imapMode1 | win->imapMode2) {
-		setError(MSG_IrcCompat, cxin);
-		return false;
-	}
-	wout = sessionList[cxout].lw;
-	if(!wout) {
-		sideBuffer(cxout, emptyString, 0, 0);
-		wout = sessionList[cxout].lw;
-	} else if(wout->sqlMode | wout->binMode | wout->dirMode | wout->browseMode | wout->irciMode | wout->imapMode1 | wout->imapMode2) {
-		setError(MSG_IrcCompat, cxout);
-		return false;
-	}
-	if(!isalphaByte(*line)) goto usage;
-	domain = line;
-	nick = ircChomp(line, ' ');
-	if(!*nick) goto usage;
-	join = ircChomp(nick, ' ');
-	if(!*join) join = 0;
-	password = ircChomp(nick, ':');
-	if(!*password) password = 0;
-	p = ircChomp(domain, ':');
-	win->ircSecure = false;
-	if(*p) {
-		if(*p == '*' && p[1] == 0) {
-			port = 6697, win->ircSecure = true;
-		} else {
-			if(*p == '*') ++p, win->ircSecure = true;
-			port = strtol(p, &p, 10);
-			if(port <= 0 || port > 65535 || *p) {
-				setError(MSG_BadPort);
-				return false;
-			}
-		}
-	}
+    int cxin, cxout, fd;
+    Window *win, *wout;
+    char *domain, *nick, *password, *join, *p;
+    int port = 6667;
+    int l;
+    line += 3;
+    if(!*line) goto usage;
+    spaceCrunch(line, true, false);
+    if(!isdigitByte(*line)) goto usage;
+    cxin = strtol(line, &line, 10);
+    if(cxin < 0 || *line != ' ') goto usage;
+    ++line;
+    if(!isdigitByte(*line)) goto usage;
+    cxout = strtol(line, &line, 10);
+    if(cxout < 0 || *line != ' ') goto usage;
+    ++line;
+    if(!cxin || !cxout) {
+        setError(MSG_Session0);
+        return false;
+    }
+    if(cxin >= MAXSESSION) {
+        setError(MSG_SessionHigh, cxin, MAXSESSION - 1);
+        return false;
+    }
+    if(cxout >= MAXSESSION) {
+        setError(MSG_SessionHigh, cxout, MAXSESSION - 1);
+        return false;
+    }
+    if(cxin == cxout) {
+        setError(MSG_IrcCompat, cxout);
+        return false;
+    }
+    win = sessionList[cxin].lw;
+    if(!win) {
+        sideBuffer(cxin, emptyString, 0, 0);
+        win = sessionList[cxin].lw;
+    } else if(win->sqlMode | win->binMode | win->dirMode | win->browseMode | win->irciMode | win->ircoMode | win->imapMode1 | win->imapMode2) {
+        setError(MSG_IrcCompat, cxin);
+        return false;
+    }
+    wout = sessionList[cxout].lw;
+    if(!wout) {
+        sideBuffer(cxout, emptyString, 0, 0);
+        wout = sessionList[cxout].lw;
+    } else if(wout->sqlMode | wout->binMode | wout->dirMode | wout->browseMode | wout->irciMode | wout->imapMode1 | wout->imapMode2) {
+        setError(MSG_IrcCompat, cxout);
+        return false;
+    }
+    if(!isalphaByte(*line)) goto usage;
+    domain = line;
+    nick = ircChomp(line, ' ');
+    if(!*nick) goto usage;
+    join = ircChomp(nick, ' ');
+    if(!*join) join = 0;
+    password = ircChomp(nick, ':');
+    if(!*password) password = 0;
+    p = ircChomp(domain, ':');
+    win->ircSecure = false;
+    if(*p) {
+        if(*p == '*' && p[1] == 0) {
+            port = 6697, win->ircSecure = true;
+        } else {
+            if(*p == '*') ++p, win->ircSecure = true;
+            port = strtol(p, &p, 10);
+            if(port <= 0 || port > 65535 || *p) {
+                setError(MSG_BadPort);
+                return false;
+            }
+        }
+    }
 
-	win->showchan = false;
-	l = strlen(domain);
-	if(domain[l-1] == '+')
-		domain[--l] = 0, win->showchan = true;
+    win->showchan = false;
+    l = strlen(domain);
+    if(domain[l-1] == '+')
+        domain[--l] = 0, win->showchan = true;
 
-	fd = tcp_connect(domain, port);
-	if(fd < 0) return false;
-	if(win->ircSecure &&
-		!(win->irc_ssl = ssl_connect(fd, domain)))
-		return false;
+    fd = tcp_connect(domain, port);
+    if(fd < 0) return false;
+    if(win->ircSecure &&
+      !(win->irc_ssl = ssl_connect(fd, domain)))
+        return false;
 
-	win->irc_fd = fd;
-	win->irciMode = true;
-	bool was_irc = wout->ircoMode1;
-	wout->ircoMode = wout->ircoMode1 = true;
-	wout->ircCount++;
-	win->ircOther = cxout;
-	win->ircNick = cloneString(nick);
-	nzFree(win->f0.hbase);
-	win->f0.hbase = cloneString(domain);
-	ircSetChannel(win, 0);
-	win->ircRespond = ircNow;
-	win->ircPingOut = false;
+    win->irc_fd = fd;
+    win->irciMode = true;
+    bool was_irc = wout->ircoMode1;
+    wout->ircoMode = wout->ircoMode1 = true;
+    wout->ircCount++;
+    win->ircOther = cxout;
+    win->ircNick = cloneString(nick);
+    nzFree(win->f0.hbase);
+    win->f0.hbase = cloneString(domain);
+    ircSetChannel(win, 0);
+    win->ircRespond = ircNow;
+    win->ircPingOut = false;
 
-	// login
-	if(password) {
-		debugPrint(3, "PASS %s", password);
-		ircSend(win, "PASS %s", password);
-	}
-	debugPrint(3, "NICK %s", nick);
-	ircSend(win, "NICK %s", nick);
-	debugPrint(3, "USER %s localhost %s :%s", nick, domain, nick);
-	ircSend(win, "USER %s localhost %s :%s", nick, domain, nick);
-	if(join) {
-		debugPrint(3, "JOIN %s", join);
-		ircSend(win, "JOIN %s", join);
-		ircSetChannel(win, join);
-	}
+    // login
+    if(password) {
+        debugPrint(3, "PASS %s", password);
+        ircSend(win, "PASS %s", password);
+    }
+    debugPrint(3, "NICK %s", nick);
+    ircSend(win, "NICK %s", nick);
+    debugPrint(3, "USER %s localhost %s :%s", nick, domain, nick);
+    ircSend(win, "USER %s localhost %s :%s", nick, domain, nick);
+    if(join) {
+        debugPrint(3, "JOIN %s", join);
+        ircSend(win, "JOIN %s", join);
+        ircSetChannel(win, join);
+    }
 // And hopefully that worked.
 
 // switch to the output buffer
-	cxSwitch(cxout, false);
-	if(!was_irc) ircLoad();
+    cxSwitch(cxout, false);
+    if(!was_irc) ircLoad();
 
-	return true;
+    return true;
 
 usage:
-	setError(MSG_IrcUsage);
-	return false;
+    setError(MSG_IrcUsage);
+    return false;
 }
 
 void ircClose(Window *w)
 {
-	w->irciMode = w->showchan = w->ircSecure = false;
-	w->ircOther = 0;
-	if(w->irc_fd) close(w->irc_fd);
-	w->irc_fd = 0;
-	if(w->irc_ssl) SSL_free(w->irc_ssl);
-	w->irc_ssl = 0;
-	nzFree0(w->ircNick);
-	nzFree0(w->ircChannel);
-	nzFree0(w->f0.fileName);
-	nzFree0(w->f0.hbase);
-}
-
-/*********************************************************************
-irc is based on polling, just another interval timer, like javascript timers.
-This allows us to reuse that machinery.
-Cool, but what if edbrowse is locked up, they send ping, we don't check
-right away, and don't send pong. The connection drops. Oops!
-That can't happen, can it?
-If the user browses a complicated js file, and we are lost in the js
-engine, or busy downloading many css files, it could.
-Well, does it hurt when you do that?
-Then don't do that!
-It's best to have an edbrowse process just for your irc channels.
-But, if you use readline for input, and type one character,
-control passes to readline(), and I can't change that.
-edbrowse stops until you finish typing your line.
-If ping comes in, and you are composing your sonnet, and I don't pong back
-in time, there goes the connection.
-Well, why not put this irc fetch stuff in a background thread?
-Because almost nothing in edbrowse is threadsafe.
-Downloading files yes, I wrote it that way, but not the bufferstuff.
-If you change anything in a buffer, and irc adds something to its output
-buffer at the same time, bad things happen.  BOOM!
-It would take a lot of work to go down this path, but the one I'm on
-is also a bit dangerous.
-Use the unix timer to wake up every few seconds and poll irc,
-but only while readline() has control.
-This should get around the threadsafe issues.
-Only one "thread" is managing buffers at a time. We hope.
-*********************************************************************/
-
-#include <signal.h>
-
-static volatile bool ircAlarming;
-static void ircAlarm(int n)
-{
-        (void) n;
-	ircAlarming = true;
-	ircRead();
-	signal(SIGALRM, ircAlarm);
-	alarm(7);
-	ircAlarming = false;
-}
-
-void ircReadlineControl(void)
-{
-	signal(SIGALRM, ircAlarm);
-	alarm(3);
-}
-
-void ircReadlineRelease(void)
-{
-// This code downgrades a dangerous race condition from pretty darn unlikely
-// to nearly impossible - though it is still possible.
-	while(ircAlarming)   ;
-// order is important here
-	alarm(0);
-	signal(SIGALRM, SIG_DFL);
+    w->irciMode = w->showchan = w->ircSecure = false;
+    w->ircOther = 0;
+    if(w->irc_fd) close(w->irc_fd);
+    w->irc_fd = 0;
+    if(w->irc_ssl) SSL_free(w->irc_ssl);
+    w->irc_ssl = 0;
+    nzFree0(w->ircNick);
+    nzFree0(w->ircChannel);
+    nzFree0(w->f0.fileName);
+    nzFree0(w->f0.hbase);
 }
 
