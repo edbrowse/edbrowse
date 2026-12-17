@@ -451,7 +451,7 @@ pst inputLine(const bool textEntry)
     int i, j, len;
     uchar c, d, e;
     static char *s;
-    int delay_sec, delay_ms, timeout = webTimer*1000, rc;
+    int delay_sec, delay_ms, timeout, rc;
 
 top:
     intFlag = false;
@@ -473,7 +473,7 @@ top:
             }
         }
         timeout = (delay_sec*1000)+delay_ms;
-    }
+    } else timeout = 1000; // In case there's not a timer
     if(inputReadLine && !readline_handling) {
         if(promptOn && promptString && !textEntry) {
             char *vps; // variable prompt string
@@ -486,6 +486,7 @@ top:
         else rl_callback_handler_install("", readlineCb);
         readline_handling = true;
     }
+    // we must always poll these days
     rc = transferPoll(timeout, NULL);
     if (rc < 0) goto interrupt;
     if (rc == 0) {    /* timeout */
@@ -4910,10 +4911,11 @@ test_false:
         time(&start);
         while (pause > 0) {
             time(&now);
+            timeout = pause;
             if (timerWait(&delay_sec, &delay_ms)) {
                 if(now + delay_sec < start + pause)
                     timeout = (delay_sec*1000)+delay_ms;
-            } else timeout = 1000;
+            }
 
 // timers are pending, poll IO with a timeout to pause
             rc = transferPoll(timeout, NULL);
