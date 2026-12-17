@@ -4899,7 +4899,7 @@ test_false:
 
     if(!strncmp(line, "sleep", 5) && (line[5] == 0 || line[5] == ' ')) {
         int pause, rc;
-        time_t start, now;
+        time_t start, now, end;
         int delay_sec, delay_ms, timeout;
 
         const char *p = line + 5;
@@ -4909,11 +4909,11 @@ test_false:
 // This is a stripped down version of the input loop that runs timers,
 // I hope not too stripped down.
         time(&start);
+        end = start + pause;
         while (pause > 0) {
-            time(&now);
             timeout = pause*1000;
             if (timerWait(&delay_sec, &delay_ms)) {
-                if(now + delay_sec < start + pause)
+                if (delay_sec < pause)
                     timeout = (delay_sec*1000)+delay_ms;
             }
 
@@ -4922,7 +4922,7 @@ test_false:
             if (rc < 0) return true; // interrupt
             runTimer();
             time(&now);
-            pause = now - (start + pause);
+            pause = end - now;
         }
 
         return true;
