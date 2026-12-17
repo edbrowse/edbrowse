@@ -4911,7 +4911,7 @@ test_false:
         time(&start);
         while (pause > 0) {
             time(&now);
-            timeout = pause;
+            timeout = pause*1000;
             if (timerWait(&delay_sec, &delay_ms)) {
                 if(now + delay_sec < start + pause)
                     timeout = (delay_sec*1000)+delay_ms;
