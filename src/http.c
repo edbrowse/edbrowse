@@ -1983,7 +1983,9 @@ void ebcurl_setError(CURLcode curlret, const char *url, int action,
 		break;
 
 	case CURLE_COULDNT_RESOLVE_HOST:
-		(*fn) (MSG_IdentifyHost, host);
+// our own secret domain for special cases
+		if(strcmp(host, "abcxyz-012789-what.com"))
+			(*fn) (MSG_IdentifyHost, host);
 		break;
 
 	case CURLE_REMOTE_ACCESS_DENIED:

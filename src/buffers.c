@@ -6131,6 +6131,27 @@ et_go:
         hlocal ^= 1;
         if (helpMessagesOn || debugLevel >= 1)
             i_puts(hlocal + MSG_HttpInternet);
+        if(hlocal) {
+/* Around curl version 8, somebody put in some pay-to-play code,
+wherein it won't write out the cookie file unless it has done an http fetch.
+Why should it? There should be no cookies if we haven't fetched any pages.
+But in edbrowse local mode, we could.
+Pages are fetched from cache only, and some of these might update cookies.
+So we need to do a bogus fetch, to flip a switch somewhere inside curl,
+so that cookies will be written to the file upon exit.
+Any fetch will work, even to a bogus domain that goes nowhere.
+It has to be an http or https fetch however.
+imap for example won't flip the switch,
+because imap has nothing to do with cookies.
+If you turn on local ode, it activates all the curl machinery, so you
+probably don't want to do this unless you are indeed accessing web pages. */
+            struct i_get g;
+            memset(&g, 0, sizeof(g));
+            g.url = "http://abcxyz-012789-what.com";
+            hlocal = false;
+            httpConnect(&g);
+            hlocal = true;
+        }
         return true;
     }
 
@@ -6138,6 +6159,14 @@ et_go:
         hlocal = (line[5] == '+');
         if (helpMessagesOn)
             i_puts(hlocal + MSG_HttpInternet);
+        if(hlocal) {
+            struct i_get g;
+            memset(&g, 0, sizeof(g));
+            g.url = "http://abcxyz-012789-what.com";
+            hlocal = false;
+            httpConnect(&g);
+            hlocal = true;
+        }
         return true;
     }
 
