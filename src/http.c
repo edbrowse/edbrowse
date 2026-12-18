@@ -363,13 +363,11 @@ static void i_get_free(struct i_get *g, bool nodata)
 /* actually run the curl request, http or ftp or whatever */
 static CURLcode fetch_internet(struct i_get *g)
 {
-	CURLcode curlret;
-	g->buffer = initString(&g->length);
-	g->headers = initString(&g->headers_len);
-	curlret = curl_easy_perform(g->h);
-	if (g->is_http)
-		scan_http_headers(g, false);
-	return curlret;
+    CURLcode curlret;
+    g->buffer = initString(&g->length);
+    g->headers = initString(&g->headers_len);
+    curlret = curl_easy_perform(g->h);
+    return curlret;
 }
 
 /*********************************************************************
@@ -1010,7 +1008,7 @@ mimestream:
     }
 
     h = http_curl_init(g);
-    if (!h) {        // should never happen
+    if (!h) { // should never happen
         i_get_free(g, false);
         return false;
     }
@@ -1072,7 +1070,7 @@ mimestream:
         } else if(strchr(post, '\n')) {
 // newlines indicate plain text, not url encoded.
 // But if some other content-type is specified, don't override.
-            if(!g->custom_h || !strcasestr(g->custom_h, "content-type:")) {
+            if (!g->custom_h || !strcasestr(g->custom_h, "content-type:")) {
                 custom_headers =
                     curl_slist_append(custom_headers, "Content-Type: text/plain");
                 if (custom_headers == NULL)
@@ -1219,6 +1217,7 @@ perform:
             }
         } else {
             curlret = fetch_internet(g);
+            scan_http_headers(g, false);
         }
 
         if (g->down_state == 6) {
