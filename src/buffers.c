@@ -2251,226 +2251,218 @@ return (char *) name;
 /* Write a range to a file. */
 bool writeFile(const char *name, int mode)
 {
-	int i;
-	FILE *fh;
-	char *modeString;
-	int modeString_l;
+    int i;
+    FILE *fh;
+    char *modeString;
+    int modeString_l;
 
-	fileSize = -1;
+    fileSize = -1;
+    name = skipFileProtocol(name);
+    if (!*name) {
+        setError(MSG_MissingFileName);
+        return false;
+    }
 
-	name = skipFileProtocol(name);
+    if (isSQL(name)) {
+        setError(MSG_WriteDB);
+        return false;
+    }
 
-	if (!*name) {
-		setError(MSG_MissingFileName);
-		return false;
-	}
-
-	if (isSQL(name)) {
-		setError(MSG_WriteDB);
-		return false;
-	}
-
-	if (isURL(name) &&
+    if (isURL(name) &&
 // http://www.foo.bar is bad, but you can write to www.foo.bar
-	!missingProtURL(name)) {
-		if (mode & O_APPEND) {
-			setError(MSG_NoAppendURL);
-			return false;
-		}
-		if(!strncmp(name, "ftp://", 6) ||
-		!strncmp(name, "ftps://", 7) ||
-		!strncmp(name, "sftp://", 7) ||
-		!strncmp(name, "tftp://", 7) ||
-		!strncmp(name, "scp://", 6))
-			return ftpWrite(name);
-		setError(MSG_NoWriteURL);
-		return false;
-	}
+      !missingProtURL(name)) {
+        if (mode & O_APPEND) {
+            setError(MSG_NoAppendURL);
+            return false;
+        }
+        if(!strncmp(name, "ftp://", 6) ||
+          !strncmp(name, "ftps://", 7) ||
+          !strncmp(name, "sftp://", 7) ||
+          !strncmp(name, "tftp://", 7) ||
+          !strncmp(name, "scp://", 6))
+            return ftpWrite(name);
+        setError(MSG_NoWriteURL);
+        return false;
+    }
 
 /* mode should be TRUNC or APPEND */
-	modeString = initString(&modeString_l);
-	if (mode & O_APPEND)
-		stringAndChar(&modeString, &modeString_l, 'a');
-	else
-		stringAndChar(&modeString, &modeString_l, 'w');
-	if (cw->binMode | cw->utf16Mode | cw->utf32Mode)
-		stringAndChar(&modeString, &modeString_l, 'b');
+    modeString = initString(&modeString_l);
+    if (mode & O_APPEND)
+        stringAndChar(&modeString, &modeString_l, 'a');
+    else
+        stringAndChar(&modeString, &modeString_l, 'w');
+    if (cw->binMode | cw->utf16Mode | cw->utf32Mode)
+        stringAndChar(&modeString, &modeString_l, 'b');
 
-	stringAndChar(&modeString, &modeString_l, 'e'); // O_CLOEXEC
-	fh = fopen(name, modeString);
-	nzFree(modeString);
-	if (fh == NULL) {
-	setError(MSG_NoCreate2, name, strerror(errno));
-		return false;
-	}
+    stringAndChar(&modeString, &modeString_l, 'e'); // O_CLOEXEC
+    fh = fopen(name, modeString);
+    nzFree(modeString);
+    if (fh == NULL) {
+    setError(MSG_NoCreate2, name, strerror(errno));
+        return false;
+    }
 // If writing to the same file and converting, print message,
 // and perhaps write the byte order mark.
-	if (name == cf->fileName && iuConvert) {
-		if (cw->iso8859Mode && cons_utf8)
-			if (debugLevel >= 1)
-				i_puts(MSG_Conv8859);
-		if (cw->utf8Mode && !cons_utf8)
-			if (debugLevel >= 1)
-				i_puts(MSG_ConvUtf8);
-		if (cw->utf8Mark) {
-			if (debugLevel >= 1)
-				i_puts(MSG_RestoringBOM);
-			if (fwrite    ("\xef\xbb\xbf", 3, 1, fh) <= 0)
-				goto badwrite;
-		}
-		if (cw->utf16Mode) {
-			if (debugLevel >= 1)
-				i_puts(MSG_ConvUtf16);
-			if (fwrite
-			    ((cw->bigMode ? "\xfe\xff" : "\xff\xfe"), 2, 1,
-			     fh) <= 0) {
+    if (name == cf->fileName && iuConvert) {
+        if (cw->iso8859Mode && cons_utf8)
+            if (debugLevel >= 1)
+                i_puts(MSG_Conv8859);
+        if (cw->utf8Mode && !cons_utf8)
+            if (debugLevel >= 1)
+                i_puts(MSG_ConvUtf8);
+        if (cw->utf8Mark) {
+            if (debugLevel >= 1)
+                i_puts(MSG_RestoringBOM);
+            if (fwrite    ("\xef\xbb\xbf", 3, 1, fh) <= 0)
+                goto badwrite;
+        }
+        if (cw->utf16Mode) {
+            if (debugLevel >= 1) i_puts(MSG_ConvUtf16);
+            if (fwrite((cw->bigMode ? "\xfe\xff" : "\xff\xfe"), 2, 1,
+              fh) <= 0) {
 badwrite:
-					setError(MSG_NoWrite2, name, strerror(errno));
-				fclose(fh);
-				return false;
-			}
-		}
-		if (cw->utf32Mode) {
-			if (debugLevel >= 1)
-				i_puts(MSG_ConvUtf32);
-			if (fwrite
-			    ((cw->bigMode ? "\x00\x00\xfe\xff" :
-			      "\xff\xfe\x00\x00"), 4, 1, fh) <= 0)
-				goto badwrite;
-		}
-		if (cw->dosMode && debugLevel >= 1)
-			i_puts(MSG_ConvDos);
-	}
+                setError(MSG_NoWrite2, name, strerror(errno));
+                fclose(fh);
+                return false;
+            }
+        }
+        if (cw->utf32Mode) {
+            if (debugLevel >= 1) i_puts(MSG_ConvUtf32);
+            if (fwrite((cw->bigMode ? "\x00\x00\xfe\xff" :
+              "\xff\xfe\x00\x00"), 4, 1, fh) <= 0)
+                goto badwrite;
+        }
+        if (cw->dosMode && debugLevel >= 1)
+            i_puts(MSG_ConvDos);
+    }
 
 // special code for empty file
-	fileSize = 0;
-	if(startRange == 0) {
-		fclose(fh);
-		cw->changeMode = false;
-		return true;
-	}
+    fileSize = 0;
+    if(startRange == 0) {
+        fclose(fh);
+        cw->changeMode = false;
+        return true;
+    }
 
-	for (i = startRange; i <= endRange; ++i) {
-		pst p = fetchLine(i, (cw->browseMode ? 1 : -1));
-		int len = pstLength(p);
-		char *suf = dirSuffix(i);
-		char *tp;
-		int tlen;
-		bool alloc_p = cw->browseMode;
-		bool rc = true;
+    for (i = startRange; i <= endRange; ++i) {
+        pst p = fetchLine(i, (cw->browseMode ? 1 : -1));
+        int len = pstLength(p);
+        char *suf = dirSuffix(i);
+        char *tp;
+        int tlen;
+        bool alloc_p = cw->browseMode;
+        bool rc = true;
 
-		if (!cw->dirMode) {
-			if (i == cw->dol && cw->nlMode)
-				--len;
+        if (!cw->dirMode) {
+            if (i == cw->dol && cw->nlMode) --len;
 
-			if (name == cf->fileName && iuConvert) {
-				if (cw->dosMode && len && p[len - 1] == '\n') {
-					tp = allocMem(len + 2);
-					memcpy(tp, p, len - 1);
-					memcpy(tp + len - 1, "\r\n", 3);
-					if (alloc_p)
-						free(p);
-					alloc_p = true;
-					p = (pst) tp;
-					++len;
-				}
+            if (name == cf->fileName && iuConvert) {
+                if (cw->dosMode && len && p[len - 1] == '\n') {
+                    tp = allocMem(len + 2);
+                    memcpy(tp, p, len - 1);
+                    memcpy(tp + len - 1, "\r\n", 3);
+                    if (alloc_p) free(p);
+                    alloc_p = true;
+                    p = (pst) tp;
+                    ++len;
+                }
 
-				if (cw->iso8859Mode && cons_utf8) {
-					utf2iso((uchar *) p, len,
-						(uchar **) & tp, &tlen);
-					if (alloc_p)
-						free(p);
-					alloc_p = true;
-					p = (pst) tp;
-					if (fwrite(p, tlen, 1, fh) <= 0)
-						rc = false;
-					len = tlen;
-					goto endline;
-				}
+                if (cw->iso8859Mode && cons_utf8) {
+                    utf2iso((uchar *) p, len, (uchar **) & tp, &tlen);
+                    if (alloc_p) free(p);
+                    alloc_p = true;
+                    p = (pst) tp;
+                    if (fwrite(p, tlen, 1, fh) <= 0)
+                        rc = false;
+                    len = tlen;
+                    goto endline;
+                }
 
-				if (cw->utf8Mode && !cons_utf8) {
-					iso2utf((uchar *) p, len,
-						(uchar **) & tp, &tlen);
-					if (alloc_p)
-						free(p);
-					alloc_p = true;
-					p = (pst) tp;
-					if (fwrite(p, tlen, 1, fh) <= 0)
-						rc = false;
-					len = tlen;
-					goto endline;
-				}
+                if (cw->utf8Mode && !cons_utf8) {
+                    iso2utf((uchar *) p, len,
+                        (uchar **) & tp, &tlen);
+                    if (alloc_p) free(p);
+                    alloc_p = true;
+                    p = (pst) tp;
+                    if (fwrite(p, tlen, 1, fh) <= 0)
+                        rc = false;
+                    len = tlen;
+                    goto endline;
+                }
 
-				if (cw->utf16Mode || cw->utf32Mode) {
-					utfHigh((char *)p, len, &tp, &tlen,
-						cons_utf8, cw->utf32Mode, cw->bigMode);
-					if (alloc_p)
-						free(p);
-					alloc_p = true;
-					p = (pst) tp;
-					if (fwrite(p, tlen, 1, fh) <= 0)
-						rc = false;
-					len = tlen;
-					goto endline;
-				}
-			}
+                if (cw->utf16Mode || cw->utf32Mode) {
+                    utfHigh((char *)p, len, &tp, &tlen,
+                      cons_utf8, cw->utf32Mode, cw->bigMode);
+                    if (alloc_p) free(p);
+                    alloc_p = true;
+                    p = (pst) tp;
+                    if (fwrite(p, tlen, 1, fh) <= 0)
+                        rc = false;
+                    len = tlen;
+                    goto endline;
+                }
+            }
 
-			if (fwrite(p, len, 1, fh) <= 0)
-				rc = false;
-			goto endline;
-		}
+            if (fwrite(p, len, 1, fh) <= 0)
+                rc = false;
+            goto endline;
+        }
 
 // Write this line with directory suffix, and possibly attributes
-		--len;
-		if (fwrite(p, len, 1, fh) <= 0) {
+        --len;
+        if (fwrite(p, len, 1, fh) <= 0) {
 badline:
-			rc = false;
-			goto endline;
-		}
-		fileSize += len;
+            rc = false;
+            goto endline;
+        }
+        fileSize += len;
 
-		if (cw->r_map) {
-			int l;
+        if (cw->r_map) {
+            int l;
 /* extra ls stats to write */
-			char *extra;
-			len = strlen(suf);
-			if (len && fwrite(suf, len, 1, fh) <= 0)
-				goto badline;
-			++len;	/* for nl */
-			extra = (char *)cw->r_map[i].text;
-			l = strlen(extra);
-			if (l) {
-				if (fwrite(" ", 1, 1, fh) <= 0)
-					goto badline;
-				++len;
-				if (fwrite(extra, l, 1, fh) <= 0)
-					goto badline;
-				len += l;
-			}
-			if (fwrite("\n", 1, 1, fh) <= 0)
-				goto badline;
-			goto endline;
-		}
+            char *extra;
+            len = strlen(suf);
+            if (len && fwrite(suf, len, 1, fh) <= 0)
+                goto badline;
+            ++len; // for nl
+            extra = (char *)cw->r_map[i].text;
+            l = strlen(extra);
+            if (l) {
+                if (fwrite(" ", 1, 1, fh) <= 0)
+                    goto badline;
+                ++len;
+                if (fwrite(extra, l, 1, fh) <= 0)
+                    goto badline;
+                len += l;
+            }
+            if (fwrite("\n", 1, 1, fh) <= 0)
+                goto badline;
+            goto endline;
+        }
 
-		strcat(suf, "\n");
-		len = strlen(suf);
-		if (fwrite(suf, len, 1, fh) <= 0)
-			goto badline;
+        strcat(suf, "\n");
+        len = strlen(suf);
+        if (fwrite(suf, len, 1, fh) <= 0)
+            goto badline;
 
 endline:
-		if (alloc_p)
-			free(p);
-		if (!rc)
-			goto badwrite;
-		fileSize += len;
-	} // loop over lines
+        if (alloc_p) free(p);
+        if (!rc) goto badwrite;
+        fileSize += len;
+    } // loop over lines
 
-	fclose(fh);
+// This is buffered io, so fclose() could fail,
+// as it tries to perform the last write to the filesystem.
+    if(fclose(fh)) {
+        setError(MSG_NoWrite2, name, strerror(errno));
+        return false;
+    }
+
 // This is not an undoable operation, nor does it change data.
 // In fact the data is "no longer modified" if we have written all of it.
-	if (startRange == 1 && endRange == cw->dol)
-		cw->changeMode = false;
-	return true;
+    if (startRange == 1 && endRange == cw->dol)
+        cw->changeMode = false;
+    return true;
 }
 
 static int readContext0(int entry, int cx, const Window *w, int readLine1, int readLine2)
