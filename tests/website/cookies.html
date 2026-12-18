@@ -1,0 +1,35 @@
+<head></head><body>
+<p id=show>start</p>
+<script>
+/* This is an interactive web page that tests reading, updating, and storing
+cookies. It must run on a website, with a domain
+that matches domain= below, in this case edbrowse.org.
+The cookies will be associated with that domain.
+The program reads the cookie edbrowse_test_cookie, increments it, and stores it.
+The result is displayed in the show paragraph. */
+
+testvalue = 0;
+let c = document.cookie.replace(/ +/g, "").split(';');
+for(let i=0; i<c.length; ++i) {
+let s = c[i];
+if(s.match(/^edbrowse_test_cookie=/)) {
+s = s.replace(/^edbrowse_test_cookie=/, "");
+testvalue = parseInt(s, 10);
+break;
+}
+}
+
+if(!testvalue)
+show.textContent = "first cookie set to 1";
+else
+show.textContent = `cookie bump from ${testvalue} to ${testvalue+1}`;
+++testvalue;
+
+// let this cookie expire in 5 years
+d = new Date;
+d.setYear(d.getYear()+1905);
+document.cookie = "edbrowse_test_cookie=" + testvalue +
+"; domain=.edbrowse.org; path=/; expires=" + d.toUTCString() +
+(location.protocol === "https:" ? "; secure" : "");
+</script>
+</body>
