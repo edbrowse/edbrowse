@@ -9,6 +9,8 @@ Response and Request classes.
 Print label just to the left of its input element.
 The ibr command to insert a newline after each input element.
 
+Web workers and their interactions with messages.
+
 3.8.19
 
 <div id=xyz> creates a link window.xyz to the div element,

@@ -3719,7 +3719,7 @@ masscommand:
 	if(*p == 'd' || *p == 'D') {
 		if(p[1]) goto nomass;
 		if(block < 0) block = 0;
-		if(cw->dirMode && (block > 1 || back > 0)) goto nomass;
+		if(cw->dirMode && (block || back > 0)) goto nomass;
 		return delTextG(*p, block, back);
 }
 	if(cw->dirMode) goto nomass;
