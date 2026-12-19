@@ -4376,8 +4376,8 @@ retry:
         }
 
         replaceString = 0;
-        if(intFlag) goto abort;
         if(!ok) { ++ln2; continue; }
+        if(intFlag) goto abort;
 
         p = (char *)fetchLine(ln, -1);
         len = pstLength((pst) p);
