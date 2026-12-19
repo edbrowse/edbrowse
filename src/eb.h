@@ -167,6 +167,12 @@ extern bool newloc_r; /* location replaces this page */
 extern struct ebFrame *newloc_f; /* frame calling for new web page */
 extern const char *ebrc_string; /* default ebrc file */
 
+// track the state of a transfer
+enum transfer_state {
+    TRANSFER_STATE_INIT,
+    TRANSFER_STATE_RUNNING,
+    TRANSFER_STATE_COMPLETE
+};
 // Get data from the internet. Zero the structure, set the
 // members you need, then call httpConnect.
 struct i_get {
@@ -213,7 +219,7 @@ struct i_get {
 //  * or case sensitive, so keep our own sanitized copy.
     char content[60];
     char *charset; // extra content info such as charset
-curl_off_t hcl; // http content length
+    curl_off_t hcl; // http content length
     char *cdfn; // http content disposition file name
     time_t modtime; // http modification time
     char *etag; // the etag in the header
@@ -221,6 +227,8 @@ curl_off_t hcl; // http content length
     char *newloc;
     int newloc_d;
     char *misprot;
+    enum transfer_state state;
+    CURLcode curl_code; // the curl code from the associated easy handle
 };
 
 struct MACCOUNT { // email account, pop3 or imap
