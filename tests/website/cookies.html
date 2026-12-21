@@ -6,23 +6,30 @@ cookies. It must run on a website, with a domain
 that matches domain= below, in this case edbrowse.org.
 The cookies will be associated with that domain.
 The program reads the cookie edbrowse_test_cookie, increments it, and stores it.
-The result is displayed in the show paragraph. */
+The result is displayed in the show paragraph.
+We also set a transient cookie, like a session cookie,
+which exists as long as this edbrowse program is running. */
 
 testvalue = 0;
+sesvalue = "";
 let c = document.cookie.replace(/ +/g, "").split(';');
 for(let i=0; i<c.length; ++i) {
 let s = c[i];
 if(s.match(/^edbrowse_test_cookie=/)) {
 s = s.replace(/^edbrowse_test_cookie=/, "");
 testvalue = parseInt(s, 10);
-break;
+}
+if(s.match(/^edbrowse_test_session=/)) {
+s = s.replace(/^edbrowse_test_session=/, "");
+sesvalue = s;
 }
 }
 
+let msg = "";
 if(!testvalue)
-show.textContent = "first cookie set to 1";
+msg = "first cookie set to 1";
 else
-show.textContent = `cookie bump from ${testvalue} to ${testvalue+1}`;
+msg = `cookie bump from ${testvalue} to ${testvalue+1}`;
 ++testvalue;
 
 // let this cookie expire in 5 years
@@ -31,5 +38,13 @@ d.setYear(d.getYear()+1905);
 document.cookie = "edbrowse_test_cookie=" + testvalue +
 "; domain=.edbrowse.org; path=/; expires=" + d.toUTCString() +
 (location.protocol === "https:" ? "; secure" : "");
+
+if(sesvalue.length) {
+msg += " session " + sesvalue;
+} else {
+// establish the transient session
+document.cookie = "edbrowse_test_session=xyz";
+}
+show.textContent = msg;
 </script>
 </body>
