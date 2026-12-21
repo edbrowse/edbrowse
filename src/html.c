@@ -4190,6 +4190,9 @@ bad_delete:
         return;
     }
 
+// don't chew up the cpu with a high frequency interval
+	if(isInterval && n < 100) n = 100;
+
 // now adding a timer
 	jt = allocZeroMem(sizeof(struct jsTimer));
 	if(stringEqual(jsrc, "@@pending"))
@@ -4552,15 +4555,13 @@ static int runTimersNow(void)
 {
     int cnt = 0;
     const int last = timer_sn;
-    int tsn = 0;
     struct jsTimer *t;
 
     while (true) {
         foreach(t, timerList)
-            if (t->now && t->f == cf && t->tsn > tsn && t->tsn <= last)
+            if (t->now && t->f == cf && t->tsn <= last)
                 break;
         if (t == (void *)&timerList) break;
-        tsn = t->tsn;
         runTimer0(t, cf);
         ++cnt;
     }
