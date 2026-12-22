@@ -8,7 +8,7 @@ software. Currently Edbrowse is known to be packaged for:
 
 - Debian
 - Ubuntu
-- Arch and derivitives via AUR
+- Arch and derivatives via AUR
 - Homebrew
 - MacPorts
 - FreeBSD
