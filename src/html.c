@@ -4190,6 +4190,9 @@ bad_delete:
         return;
     }
 
+// don't chew up the cpu with a high frequency interval
+	if(isInterval && n < 100) n = 100;
+
 // now adding a timer
 	jt = allocZeroMem(sizeof(struct jsTimer));
 	if(stringEqual(jsrc, "@@pending"))
@@ -4358,6 +4361,13 @@ void delTimers(const Frame *f)
 		jnext = jt->next;
 		if (jt->f == f) {
 			++delcount;
+			if (jt->running) {
+// The handler of this timer is on the stack: it loaded a frame whose
+// script replaced this one. runTimer0() frees the timer afterwards.
+				jt->deleted = true;
+				jt->f = 0;
+				continue;
+			}
 			delFromList(jt);
 			nzFree(jt->backlink);
 			nzFree(jt);
@@ -4510,7 +4520,7 @@ skip_execution:
         jt->tsn, (jt->f ? jt->f->gsn : -1));
 // at debug 3 or higher, keep these around, in case you have to
 // track down an error.
-        if(debugLevel < 3 && jt->backlink)
+        if(debugLevel < 3 && jt->backlink && jt->f)
             delete_property_win(jt->f, jt->backlink);
         t = jt->t;
         delFromList(jt);
@@ -4535,15 +4545,25 @@ skip_execution:
     }
 }
 
+// Run the timers with delay 0 of the current frame.
+// A handler can delete any timer: with clearTimeout(), or by replacing a
+// frame, which deletes the timers of that frame. So no pointer into the
+// list survives a handler; the walk finds the next timer by its number.
+// A timer that a handler sets waits for the next walk. Otherwise a
+// handler that sets a timer each time would keep the walk from ending.
 static int runTimersNow(void)
 {
     int cnt = 0;
-    struct jsTimer *t, *t1;
-    foreach_safe(t, t1, timerList) {
-        if(!t->now) continue;
-        if(t->f != cf) continue;
-runTimer0(t, cf);
-++cnt;
+    const int last = timer_sn;
+    struct jsTimer *t;
+
+    while (true) {
+        foreach(t, timerList)
+            if (t->now && t->f == cf && t->tsn <= last)
+                break;
+        if (t == (void *)&timerList) break;
+        runTimer0(t, cf);
+        ++cnt;
     }
     return cnt;
 }
