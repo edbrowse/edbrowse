@@ -42,7 +42,7 @@ a:active { color: red; font-size: 1.25em; }
 <p>
 Rewind to the dawn of computers,
 when people (including myself) programmed on punch cards,
-and the jump from 110 baud to 300 baud was amazing,
+and the jump from 110 baud to 300 baud was a high speed connection,
 and 78K ram was enough to hold the software that flew the
 <a href='https://en.wikipedia.org/wiki/Apollo_Guidance_Computer'>Apollo missions</a>,
 and nothing was adapted or accessible.
@@ -89,6 +89,7 @@ The board had a plastic screen protector,
 because some of these folks couldn't control their own drool.
 Part of my education was learning there are people out there worse off than me.
 That isn't indicated on my degree, but it's important.
+This is called “cognitive reappraisal,” and many articles have been written about it.
 
 <p>
 Their need was greater than mine, so I didn't mind when Eulenberg spent most of his time with them.
@@ -97,7 +98,7 @@ There were 8 people in his Hausa class, out of 45 thousand students, but that wa
 In between these activities he helped me as he could.
 
 <p>
-He let me use an Apple2E, the latest personal computer, with an SCO1 voice chip installed.
+He let me use an Apple IIe, the latest personal computer, with an SCO1 voice chip installed.
 That chip didn't turn text into speech, it only accepted codes for phonemes, i.e. consonants and vowels.
 63 codes for the sounds of the english language. 37 might be s, 22 might be voiceless th, 18 might be long o, etc.
 I had to do my own text to speech, but there was a lot more to do first.
@@ -152,13 +153,13 @@ I'll call it tool3.
 
 <p>
 I enhanced tool3, to make it easier to write other machine language programs.
-Return would read the next byte,
-minus would back up one location in memory,
-space would let me assign a new value to memory, and so on.
+Return read the next byte,
+minus backed up one location in memory,
+space let me assign a new value to memory, and so on.
 It still spoke the values in memory using my hex codes through the SCO1 chip: 0123456789xqcdlf.
 
 <p>
-If I wanted to add an instruction to the middle of a program I was working on, I would set my location, like a cursor, then type &gt;.
+If I wanted to add an instruction to the middle of a program I was working on, I set my location, like a cursor, then typed &gt;.
 That pushed everything up one byte, and inserted ea, which is the no-op instruction for the 6502 processor.
 But it had to do more.
 If there was a relative branch around this area, I had to add one to that jump.
@@ -169,7 +170,7 @@ I had to go back and make it an absolute two-byte jump, then I could insert the 
 I inserted as many bytes as I needed for the new instructions.
 
 <p>
-&lt; would delete one byte, an instruction I didn't need any more.
+&lt; deleted one byte, an instruction I didn't need any more.
 Hit &lt; repeatedly to delete a range, but don't do it too many times, or you're in a lot of trouble.
 &lt; also adjusted the relative branching around the area.
 The jumps were one byte closer.
@@ -188,21 +189,21 @@ I'll call this tts.
 <p>
 Now to complete the puzzle, I had to have this Apple act as a computer for the mainframe on campus, and eventually, the computers for anyone who wanted to hire me.
 The Apple had to talk to other machines.
-This was done over an rs232 port.
-Dr. Eulenberg installed an rs232 card and taught me where the memory locations were that corresponded to the pins, and how to access them, and how to activate them.
+This was done over an RS-232 port.
+Dr. Eulenberg installed an RS-232 card and taught me where the memory locations were that corresponded to the pins, and how to access them, and how to activate them.
 This was all raw at the time.
 To read a byte from another computer I had to monitor the voltage on a pin, watch it go up and down, and time it by counting computer cycles in between.
 This meant I had to know exactly how fast the cpu clock ran, and how many clock cycles were consumed by each instruction.
 I gathered the bits into a byte, and put the byte into my buffer,
 whence it was available to be read by my tts engine.
 On the outgoing side, I had to raise and lower the voltage on the pin by timing loops: spin, high, spin, low, and so on.
-I had to know how long each computer instruction took, how long a loop would take to run, and the rs232 spec of how to change the voltages to send out a byte, including stop bits and parity -
+I had to know how long each computer instruction took, how long a loop would take to run, and the RS-232 spec of how to change the voltages to send out a byte, including stop bits and parity -
 and I had to adjust it for different baud rates, 300 to 9600.
 Like I said, stone knives and bear skins.
 
 <p>
 Eventually I got all this working.
-I could call the master computer on campus from my office in Eulenberg's lab, and receive bytes in the buffer, and read them using my tts software and the SCO1 chip, and type in commands, and send those back out to the mainframe over rs232.
+I could call the master computer on campus from my office in Eulenberg's lab, and receive bytes in the buffer, and read them using my tts software and the SCO1 chip, and type in commands, and send those back out to the mainframe over RS-232.
 After a years worth of hard work,
 the MSU mainframe was accessible to me,
 along with any other computer that I could call up by modem.
@@ -218,12 +219,10 @@ Don't get it twisted; I got a lot of help.
 it's ok to toot your own horn, but nobody succeeds without help.
 I could give a long list of acknowledgements here and probably should, but they would be just names to you.
 At the very least, my thanks to Dr. Eulenberg, Dick, and Jay.
-Even with all this help, I think very few people could have done what I did.
-I'm just gonna put that out there.
 
 <p>
 After MSU, I took my software on my floppies to Bell labs.
-They got me set up with an Apple2E, and I was talking to their computers,
+They got me set up with an Apple IIe, and I was talking to their computers,
 just like the other employees on their visual terminals.
 I was learning Unix and C  on an equal footing with everyone else.
 
@@ -239,150 +238,6 @@ It started in 1981 when I had no choice, and I guess I can't get out of the habi
 I take some comfort in knowing that others benefit from these tools as well.
 I have added quite a few features at their request.
 So it isn't all about me.
-
-<h2> Lofts </h2>
-
-<p>
-Epilogue:
-<p>
-Doing all the above was incredibly difficult at a technical level, but it was also taxing at a physical level.
-I mentioned the snow in passing, as though it were a minor nuisance;
-it was more than that.
-I believe it was
-<a href=https://en.wikipedia.org/wiki/Harold_Krents>
-Harold Krents</a> who said,
-“Snow is the blind man's fog.”
-Truer words were never spoken.
-When there was five inches on the ground, I veered off the path and never knew it.
-Soon I was 50 feet from the sidewalk, travelling in a random direction.
-At that point I knew I was lost, and simply had to wander until I ran into something familiar,
-or a citizen came over and rescued me.
-
-<p>
-“Where are you headed?” she would ask.
-
-<p>
-“Wells Hall.” I might reply, through tears that were freezing on my face.
-I was already late for class, and trust me, if you miss half of a graduate level class in complex analysis, and you don't even have the book at home to review, it's hard to catch up.
-No wonder I went to the University of California Berkeley six years later.
-No more snow! 🌨
-Just sunny skies. 🌞
-
-<p>
-There was another hazard, more dangerous than snow, and it was within my own dorm.
-Almost everyone on my floor had a loft in their room, including me.
-The rooms were small, and there was more living space if your bed was up in the air.
-Plenty of room for the couch and desk and tv and stereo beneath.
-It also formed a partition of sorts; one roomie could study below, with the desk light on, while the other roomie slept above.
-These lofts are common in some universities, and nonexistent in others.
-For example, I saw not a single loft at Berkeley.
-
-<p>
-Students graduated, or moved out, and tried to sell their lofts to the new students moving in.
-It was an interesting exercise in free market economics.
-This occurred mostly at the beginning and end of each semester, though it could happen at any time.
-During the transition, students left parts of their lofts out in the hallway.
-Remember, the rooms were small.
-Sections of loft could be simple 2-by-4's, or larger portions of the frame.
-All the other students dodged them without trouble, but I didn't have that luxury.
-I used my cane of course, but sometimes boards would stick out at face height.
-Too many times I slammed right into a board.
-This caused more trepidation than crossing streets on the way to class.
-
-<p>
-The RA did try to help.
-He knocked on doors and said, “Can't you keep that stuff in your room?”
-If the student protested, the RA continued, “Can't you at least keep it flat against the wall, and not sticking out? Remember there's a blind man on the floor.”
-
-<p>
-“Oh yeah.” he might reply. “I forgot. Sorry 'bout that.”
-It never occurred to him.
-But then next week another loft would be under construction, or deconstruction, so it was hard to keep up.
-
-<p>
-As a side note,
-my dorm was on the edge of campus, about as far away from my classes as you could get.
-Also, my room was at the end of a long hallway, on the top floor, as far away from the main entrance as you could get.
-Ironically, that's where I was assigned, at random, by the housing computer.
-This, combined with the loft hazards described above, seems like a stroke of bad luck - but my roommate, Dick, whom I wrote about earlier, was the only student on campus to have a personal computer,
-the only student who could help me learn Apple assembly and start me on this journey,
-so I guess this is where I needed to be.
-
-<p>
-At this point you might ask a couple of questions.
-
-<p>
-Reader: “Karl, why didn't you stay in the center of the hallway? Surely these hazards didn't extend all the way to the middle of the hall.
-I know your echolocation is good.
-You told me how you could walk all the way down that long hall with no cane and hands at your side and never touch a wall.
-How you and your friends performed scientific experiments on the subject.
-You covered your face and accomplished the same feat.
-That effectively debunked the theory of Facial Vision, which is what they called it in the 70's.
-They thought there was sense organs in the face or some such, but that's not how it works.
-You then tried to do the same thing with ear plugs in your ears, and bounced off the walls like a pinball machine.
-The phenomenon is completely auditory - a form of echolocation.
-So with that extra sense that God gave you, why didn't you stay in the center of the hall?”
-
-<p>
-Me: “I did, for the most part.
-But at some point I had to move to the wall, to count doorways, or feel the numbers on the doors, so I knew which room was mine.
-remember that I lived near the end of the hall.”
-
-<P>
-Reader: “Even when you were close to the wall, your echolocation wasn't good enough to sense the boards sticking out?”
-
-<p>
-Me: “Sometimes it was, sometimes not.
-If the board was thin, say a 2-by-4 edge on, I can't sense that.
-I can only hear large objects that make a substantive change in the acoustic landscape.
-I'm not a bat.
-So sometimes I sensed it and jerked to the side at the last minute, and sometimes I smacked into it full on,
-perhaps at high speed if I was late for class.”
-
-<p>
-Reader: “So why didn't you get a dog?
-You got a
-<a href=http://www.eklhad.net/ldog.html>Leader Dog</a>
-in 1991, to help you navigate the streets of Chicago, and it was wonderful!
-A dog would have skirted you around these obstacles,
-escorted you safely across the streets,
-and kept you on the paths, snow notwithstanding.”
-
-<p>
-Me: “I thought about it, especially when I realized what I was up against.
-But a dog is a significant responsibility, more than most people realize.
-I was on the top floor at the end of the hall;
-imagine having to take a dog out three or four times a day from that location.
-And sometimes a dog has to go out quickly.
-Dogs get sick, just like people get sick.
-Have you heard the sound of a dog about to throw up?
-It's a glurping sound, glurp glurp glurp glurp.
-You get about six warning glurps, perhaps 30 seconds, and then it's coming up.
-Can you get your dog outside in 30 seconds?
-I could, when it was my house in Naperville or my office in Chicago and I was close to the door.
-That was impossible in my dorm room.
-And who would help me clean things up?
-My wife said For better or for Worse, but my roommates didn't make that kind of commitment, and I didn't want to foist that upon them.
-I never wanted to inconvenience anyone, especially the people that I lived with, i.e. the people who were randomly assigned to live with me.
-This, combined with food and brushing and maintenance and vet visits, seemed like it was too much.
-So I stayed with my trusty cane.”
-
-<p>
-For many reasons, this time in my life was extremely challenging.
-Most of this article addresses the technical hurdles:
-completing my bachelors and masters in math and computer science, while developing the first talking terminal, in machine code,
-and using the lowest level phoneme and serial chips.
-But there were physical challenges as well.
-Just getting to class, or to Eulenberg's lab, was sometimes a harrowing experience.
-I still look back at it all in disbelief.
-When others tell me how difficult their life is, and how hard they have to work,
-I listen politely,
-not wanting to turn it into a
-<a href=https://www.youtube.com/watch?v=ue7wM0QC5LE>Luxury</a>
-competition, but if it was a contest,
-I bet I'd be in the finals, in there with the best of them.
-I say again, and with some pride,
-very few people could have done what I did.
 
 <h2> Voice </h2>
 
