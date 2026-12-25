@@ -1269,12 +1269,9 @@ they go where they go, so this doesn't come up very often.
 
         if (g->down_state == 5) {
 // user has directed a download of this file in the background.
-// We spawn a thread to do this, then return, but g could go away
-// before the child thread has a chance to read its contents.
-            static struct i_get g0;
             nzFree0(g->buffer);
             g->length = 0;
-            g0 = *g; // structure copy
+
             if (custom_headers)
                 curl_slist_free_all(custom_headers);
             eb_curl_handle_cleanup(h);
@@ -1294,9 +1291,9 @@ which is the only reason we might need to do this.
 Don't forget to free it in i_get_free().
 *********************************************************************/
 
-            g0.misprot = cloneString(g0.url);
-            g0.url = g0.misprot;
-            return httpConnectBack1(&g0);
+            g->misprot = cloneString(g->url);
+            g->url = g->misprot;
+            return httpConnectBack1(g);
         }
 
         if (g->down_state == 3 || g->down_state == -1) {
@@ -1562,31 +1559,32 @@ static void httpConnectBack2Cb(struct i_get *g);
 static void httpConnectBack3Cb(struct i_get *g);
 bool httpConnectBack1(struct i_get *g0)
 {
-    struct i_get g = *g0;
+    struct i_get *g = allocMem(sizeof(struct i_get));
+    *g = *g0; // structure copy
     struct BG_JOB *job;
     bool rc;
-    g.down_force = 1;
-    g.down_state = 4;
-    g.pg_ok = false;
+    g->down_force = 1;
+    g->down_state = 4;
+    g->pg_ok = false;
 // urlcopy will be recomputed on the next http call
-    nzFree0(g.urlcopy);
+    nzFree0(g->urlcopy);
 // Other things we should clean up?
-    g.tsn = ++tsn;
+    g->tsn = ++tsn;
     debugPrint(3, "bg thread %d", tsn);
     i_puts(MSG_DownProgress);
 // push job onto the list for tracking and display
-    job = allocMem(sizeof(struct BG_JOB) + strlen(g.down_file));
+    job = allocMem(sizeof(struct BG_JOB) + strlen(g->down_file));
     job->state = 4;
-    strcpy(job->file, g.down_file);
-    job->file2 = g.down_file2 - g.down_file;
+    strcpy(job->file, g->down_file);
+    job->file2 = g->down_file2 - g->down_file;
 // round file size up to the nearest chunk.
 // This will come out 0 only if the true size is 0.
-    job->fsize = ((g.hcl + (CHUNKSIZE - 1)) / CHUNKSIZE);
+    job->fsize = ((g->hcl + (CHUNKSIZE - 1)) / CHUNKSIZE);
     addToListBack(&down_jobs, job);
-    rc = httpConnect(&g);
+    rc = httpConnect(g);
     job->state = (rc ? 0 : -1);
-    nzFree(g.cfn);
-    nzFree(g.referrer);
+    nzFree(g->cfn);
+    nzFree(g->referrer);
     return rc;
 }
 
@@ -2146,15 +2144,10 @@ static bool ftpConnect(struct i_get *g)
 ftp_transferred:
     curlret = g->curl_code;
     if (g->down_state == 5) {
-// user has directed a download of this file in the background.
-// We spawn a thread to do this, then return, but g could go away
-// before the child thread has a chance to read its contents.
-        static struct i_get g0;
         nzFree0(g->buffer);
         g->length = 0;
-        g0 = *g; // structure copy
         eb_curl_handle_cleanup(h);
-        return httpConnectBack1(&g0);
+        return httpConnectBack1(g);
     }
 
     if (g->down_state == 3 || g->down_state == -1) {
@@ -2355,15 +2348,10 @@ static bool gopherConnect(struct i_get *g)
             g->down_state = 4;
 
         if (g->down_state == 5) {
-// user has directed a download of this file in the background.
-// We spawn a thread to do this, then return, but g could go away
-// before the child thread has a chance to read its contents.
-            static struct i_get g0;
             nzFree0(g->buffer);
             g->length = 0;
-            g0 = *g; // structure copy
             eb_curl_handle_cleanup(h);
-            return httpConnectBack1(&g0);
+            return httpConnectBack1(g);
         }
 
         if (g->down_state == 3 || g->down_state == -1) {
