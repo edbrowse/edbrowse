@@ -229,6 +229,7 @@ struct i_get {
     char *misprot;
     enum transfer_state state;
     CURLcode curl_code; // the curl code from the associated easy handle
+    bool (*cb)(struct i_get *g);
 };
 
 struct MACCOUNT { // email account, pop3 or imap
