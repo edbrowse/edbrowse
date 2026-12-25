@@ -2534,8 +2534,7 @@ make sure it isn't scp, sftp, etc. */
             t->custom_h = cloneString(incoming_headers);
         JS_ReleaseString(incoming_headers);
         scriptOnTimer(t);
-        pthread_create(&t->loadthread, NULL, httpConnectBack3,
-                   (void *)t);
+        httpConnectBack3(t);
         t->threadcreated = true;
         return JS_NewString(cx, "async");
     }

@@ -167,6 +167,8 @@ extern bool newloc_r; /* location replaces this page */
 extern struct ebFrame *newloc_f; /* frame calling for new web page */
 extern const char *ebrc_string; /* default ebrc file */
 
+typedef struct htmlTag Tag;
+
 // track the state of a transfer
 enum transfer_state {
     TRANSFER_STATE_INIT,
@@ -188,7 +190,7 @@ struct i_get {
     char *referrer;
     CURL *h;
     struct ebFrame *cf; // current frame
-    const struct htmlTag *gotag; // <a> tag
+    Tag *gotag; // <a> tag
     int tsn; // thread sequence number
 // State of download to disk, see http.c for state values.
     int down_state;
@@ -229,7 +231,8 @@ struct i_get {
     char *misprot;
     enum transfer_state state;
     CURLcode curl_code; // the curl code from the associated easy handle
-    bool (*cb)(struct i_get *g);
+    void (*cb)(struct i_get *g);
+    char creds[MAXUSERPASS * 2 + 2]; /* creds abr. for credentials */
 };
 
 struct MACCOUNT { // email account, pop3 or imap
@@ -616,7 +619,7 @@ struct htmlTag {
     const char **atvals;
 // the form that owns this input tag
     struct htmlTag *controller;
-    pthread_t loadthread;
+    struct i_get *get;
     long hcode;
     uchar step:4; // prerender, decorate, load script, runscript
     uchar scriptgen:4; // script generated, not from source
@@ -712,7 +715,7 @@ We need to review all this some day.
     int highspec; // specificity of a selector that matches this node
 };
 
-typedef struct htmlTag Tag;
+
 
 // htmlTag.action, these are in no particular order
 enum {

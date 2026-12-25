@@ -715,51 +715,49 @@ static void pushTag(Tag *t)
 // Of course we have to free the tags when the window is done.
 static void freeTag(Tag *t)
 {
-	char **a;
+    char **a;
 // Even if js has been turned off, if this tag was previously connected to an
 // object, we should disconnect it.
-	disconnectTagObject(t);
+    disconnectTagObject(t);
 
 // is a child thread downloading on behalf of this tag?
-	if(t->threadcreated && !t->threadjoined) {
+    if (t->threadcreated && !t->threadjoined) {
 // try to stop the download
-		pthread_kill(t->loadthread, SIGINT);
+        eb_curl_handle_cleanup(t->get->h);
 // thread has to finish before we free this tag
-// hopefully SIGINT will cause it to finish quickly, though that's not guaranteed
-		pthread_join(t->loadthread, NULL);
-		t->threadjoined = true;
-	}
+        t->threadjoined = true;
+    }
 
-	nzFree(t->textval);
-	nzFree(t->nodeName);
-	nzFree(t->nodeNameU);
-	nzFree(t->value);
-	cnzFree(t->rvalue);
-	nzFree(t->href);
-	nzFree(t->js_file);
-	nzFree(t->innerHTML);
-	nzFree(t->custom_h);
-    if(t->cssmaster) cssTagFree(t);
+    nzFree(t->textval);
+    nzFree(t->nodeName);
+    nzFree(t->nodeNameU);
+    nzFree(t->value);
+    cnzFree(t->rvalue);
+    nzFree(t->href);
+    nzFree(t->js_file);
+    nzFree(t->innerHTML);
+    nzFree(t->custom_h);
+    if (t->cssmaster) cssTagFree(t);
 
-	a = (char **)t->attributes;
-	if (a) {
-		while (*a) {
-			nzFree(*a);
-			++a;
-		}
-		free(t->attributes);
-	}
+    a = (char **)t->attributes;
+    if (a) {
+        while (*a) {
+            nzFree(*a);
+            ++a;
+        }
+        free(t->attributes);
+    }
 
-	a = (char **)t->atvals;
-	if (a) {
-		while (*a) {
-			nzFree(*a);
-			++a;
-		}
-		free(t->atvals);
-	}
+    a = (char **)t->atvals;
+    if (a) {
+        while (*a) {
+            nzFree(*a);
+            ++a;
+        }
+        free(t->atvals);
+    }
 
-	free(t);
+    free(t);
 }
 
 void freeTags(Window *w)

@@ -9,11 +9,7 @@ extern int gettimeofday(struct timeval *tp, void *tzp);
 #define SLEEP sleep
 #endif // _MSC_VER y/n
 
-// OSX has no pthread_tryjoin_np, so we can't do our
-// asynchronous timers under OSX, which is really no great loss.
-#if defined(__APPLE__) || defined(__ANDROID__) || defined(__FreeBSD__) || defined(__OpenBSD__)
-#define pthread_tryjoin_np pthread_join
-#endif
+static void waitForTransfer(Tag *t);
 
 uchar browseLocal;
 bool showall, textd = true, doColors;
@@ -1018,10 +1014,9 @@ or to 6, failed. */
 			t->step = 3;
 			set_property_number_t(t, "eb$step", 3);
 
-			if (jsbg && !demin && !uvw
-			    && !pthread_create(&t->loadthread, NULL,
-					       httpConnectBack2, (void *)t)) {
-				t->threadcreated = true;
+			if (jsbg && !demin && !uvw) {
+				httpConnectBack2(t);
+                                t->threadcreated = true;
 				t->js_ln = 1;
 				sourcefile = realsource;
 				filepart = getFileURL(sourcefile, true);
@@ -1113,8 +1108,8 @@ void loadFinishCSS(void)
             t->step = 6;
             continue;
         }
-        pthread_join(t->loadthread, NULL);
-        t->threadjoined = true;
+
+       waitForTransfer(t);
         if (!t->loadsuccess || t->hcode != 200) {
             if (debugLevel >= 3)
                 i_printf(MSG_GetCSS, t->href, t->hcode);
@@ -1464,8 +1459,8 @@ passes:
 
         if (t->step == 3) {
 // waiting for background process to load
-            pthread_join(t->loadthread, NULL);
-            t->threadjoined = true;
+            waitForTransfer(t);
+
             if (!t->loadsuccess || t->hcode != 200) {
                 if (debugLevel >= 3)
                     i_printf((t->inxhr ? MSG_GetXHR : MSG_GetJS), t->href, t->hcode);
@@ -4457,33 +4452,31 @@ static void runTimer0(struct jsTimer *jt, const Frame *save_cf)
     if ((t = jt->t)) {
 // asynchronous script or xhr
         if (t->step == 3) { // background load
-            int rc = pthread_tryjoin_np(t->loadthread, NULL);
-            if (rc != 0 && rc != EBUSY) { // should never happen
-                debugPrint(3, "script background thread test returns %d", rc);
-                pthread_join(t->loadthread, NULL);
-                rc = 0;
-            }
-            if (!rc) { // it's done
-                t->threadjoined = true;
-                if (!t->loadsuccess ||
-                (t->action == TAG_SCRIPT &&  t->hcode != 200)) {
-                    if (debugLevel >= 3)
-                        i_printf((t->action == TAG_SCRIPT ? MSG_GetJS : MSG_GetXHR),
-                             t->href, t->hcode);
-                    t->step = 6;
-                } else {
-                    if (t->action == TAG_SCRIPT) {
-                        set_property_string_t(t, "text", t->value);
-                        nzFree0(t->value);
-                    }
-                    t->step = 4; // loaded
+            waitForTransfer(t);
+// it's done
+            if (
+                !t->loadsuccess ||
+               (t->action == TAG_SCRIPT &&  t->hcode != 200)
+            ) {
+                if (debugLevel >= 3)
+                    i_printf((
+                        t->action == TAG_SCRIPT ? MSG_GetJS : MSG_GetXHR),
+                        t->href,
+                        t->hcode
+                    );
+                t->step = 6;
+            } else {
+                if (t->action == TAG_SCRIPT) {
+                    set_property_string_t(t, "text", t->value);
+                    nzFree0(t->value);
                 }
+                t->step = 4; // loaded
             }
         }
         if (t->step == 4 && t->action == TAG_SCRIPT) {
             char *sourcefile = t->js_file;
             int ln = t->js_ln;
-                        const char *a = get_property_string_t(t, "type");
+            const char *a = get_property_string_t(t, "type");
             t->step = 5; // running
             if (!sourcefile) sourcefile = "generated";
             if (!ln) ln = 1;
@@ -4491,10 +4484,10 @@ static void runTimer0(struct jsTimer *jt, const Frame *save_cf)
             if (cf != save_cf)
                 debugPrint(4, "running script at a lower frame %s", sourcefile);
             debugPrint(3, "async exec timer %d %s at %d",
-                   jt->tsn, sourcefile, ln);
+                jt->tsn, sourcefile, ln);
             jsRunData(t, sourcefile, ln,
-                                (a && *a && stringEqualCI(a, "module")));
-                        cnzFree(a);
+                (a && *a && stringEqualCI(a, "module")));
+            cnzFree(a);
             debugPrint(3, "async exec complete");
         }
         if (t->step == 4 && t->action != TAG_SCRIPT) {
@@ -4520,13 +4513,13 @@ skip_execution:
         jt->tsn, (jt->f ? jt->f->gsn : -1));
 // at debug 3 or higher, keep these around, in case you have to
 // track down an error.
-        if(debugLevel < 3 && jt->backlink && jt->f)
+        if (debugLevel < 3 && jt->backlink && jt->f)
             delete_property_win(jt->f, jt->backlink);
         t = jt->t;
         delFromList(jt);
         nzFree(jt->backlink);
         nzFree(jt);
-        if(t) {
+        if (t) {
 // this will free the xhr object and allow for garbage collection.
             disconnectTagObject(t);
             t->dead = true;
@@ -4535,13 +4528,15 @@ skip_execution:
     } else {
         int n = jt->jump_sec * 1000 + jt->jump_ms;
         if (n < timerSpread) n = timerSpread;
-        if(timerspeed > 1 && !jt->pending && !jt->t &&
-        0x40000000 / timerspeed >= n)
-            n *= timerspeed;
+        if (
+            timerspeed > 1 &&
+            !jt->pending &&
+            !jt->t &&
+            0x40000000 / timerspeed >= n
+        ) n *= timerspeed;
         jt->sec = now_sec + n / 1000;
         jt->ms = now_ms + n % 1000;
-        if (jt->ms >= 1000)
-            jt->ms -= 1000, ++jt->sec;
+        if (jt->ms >= 1000) jt->ms -= 1000, ++jt->sec;
     }
 }
 
@@ -6333,3 +6328,8 @@ void html_from_setter(Tag *t, const char *h)
     debugPrint(3, "end parse html from innerHTML");
 }
 
+static void waitForTransfer(Tag *t)
+{
+    int transfers;
+    while (!t->threadjoined) transferPoll(200, &transfers);
+}

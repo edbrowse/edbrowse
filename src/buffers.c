@@ -1939,7 +1939,7 @@ uchar prebrowse, const Tag *gotag)
 		uchar sxfirst;
 		struct i_get g;
 		memset(&g, 0, sizeof(g));
-		g.gotag = gotag;
+		g.gotag = (Tag *)gotag;
 		if (newwin)
 			g.down_ok = true;
 		if (fromframe <= 1) {

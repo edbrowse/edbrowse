@@ -232,14 +232,15 @@ void rowspan(void);
 // sourcefile=http.c
 void eb_curl_global_init(void);
 void eb_curl_global_cleanup(void);
+void eb_curl_handle_cleanup(CURL *h);
 size_t eb_curl_callback(char *incoming, size_t size, size_t nitems, void *data);
 time_t parseHeaderDate(const char *date);
 bool parseRefresh(char *ref, int *delay_p);
 bool shortRefreshDelay(const char *r, int d);
 bool httpConnect(struct i_get *g);
-void *httpConnectBack1(void *ptr);
-void *httpConnectBack2(void *ptr);
-void *httpConnectBack3(void *ptr);
+bool httpConnectBack1(struct i_get *g0);
+void httpConnectBack2(Tag *t);
+void httpConnectBack3(Tag *t);
 void ebcurl_setError(CURLcode curlret, const char *url, int action, const char *curl_error);
 int ftpWrite(const char *url);
 void setHTTPLanguage(const char *lang);

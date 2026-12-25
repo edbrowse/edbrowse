@@ -1,4 +1,4 @@
-/* http.c,  HTTP protocol client implementation */
+/* http.c, HTTP protocol client implementation */
 
 #include "eb.h"
 #include <poll.h>
@@ -31,42 +31,19 @@ static struct listHead down_jobs = {
 	&down_jobs, &down_jobs
 };
 
-/* We need to have a mutex for each type of thing to be locked */
-static pthread_mutex_t mutexes[CURL_LOCK_DATA_LAST];
-
-static void lock_share(CURL *handle, curl_lock_data data,
-    curl_lock_access access, void *userptr)
-{
-    (void) handle;
-    (void) access;
-    (void) userptr;
-    pthread_mutex_lock(&mutexes[data]);
-}
-
-static void unlock_share(CURL * handle, curl_lock_data data, void *userptr)
-{
-    (void) handle;
-    (void) userptr;
-    pthread_mutex_unlock(&mutexes[data]);
-}
-
 void eb_curl_global_init(void)
 {
     int i;
     curlActive = true;
     if (curl_global_init(CURL_GLOBAL_ALL)) goto libcurl_init_fail;
 
-    for(i = 0; i < CURL_LOCK_DATA_LAST; ++i)
-        pthread_mutex_init(&mutexes[i], NULL);
 // Initialize the global handle, to manage the cookie space.
     global_share_handle = curl_share_init();
     if (global_share_handle == NULL) goto libcurl_init_fail;
     global_multi_handle = curl_multi_init();
     if (global_multi_handle == NULL) goto libcurl_init_fail;
 
-    curl_share_setopt(global_share_handle, CURLSHOPT_LOCKFUNC, lock_share);
-    curl_share_setopt(global_share_handle, CURLSHOPT_UNLOCKFUNC, unlock_share);
-    curl_share_setopt(global_share_handle, CURLSHOPT_SHARE, CURL_LOCK_DATA_COOKIE);
+    for (i = CURL_LOCK_DATA_COOKIE; i < CURL_LOCK_DATA_LAST; ++i) curl_share_setopt(global_share_handle, CURLSHOPT_SHARE, i);
     curl_share_setopt(global_share_handle, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
     curl_share_setopt(global_share_handle, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
 
@@ -93,21 +70,21 @@ libcurl_init_fail:
     i_printfExit(MSG_LibcurlNoInit);
 }
 
-static void handle_cleanup(CURL *h)
+void eb_curl_handle_cleanup(CURL *h)
 {
+    if (!h) return;
     curl_multi_remove_handle(global_multi_handle, h);
     curl_easy_cleanup(h);
 }
 
 void eb_curl_global_cleanup(void)
 {
-    int i;
     CURL **handle_ptr;
     for (
         handle_ptr = curl_multi_get_handles(global_multi_handle);
         *handle_ptr;
         ++handle_ptr
-    ) handle_cleanup(*handle_ptr);
+    ) eb_curl_handle_cleanup(*handle_ptr);
     curl_multi_cleanup(global_multi_handle);
     global_multi_handle = NULL;
     curl_easy_cleanup(global_http_handle);
@@ -115,14 +92,13 @@ void eb_curl_global_cleanup(void)
     curl_share_cleanup(global_share_handle);
     global_share_handle = NULL;
     curl_global_cleanup();
-    for(i = 0; i < CURL_LOCK_DATA_LAST; ++i) pthread_mutex_destroy(&mutexes[i]);
 }
 
 static void setup_download(struct i_get *g);
 static CURL *http_curl_init(struct i_get *g);
 static size_t curl_header_callback(char *header_line, size_t size, size_t nmemb,
 				   void *data);
-static bool ftpConnect(struct i_get *g, char *creds_buf);
+static bool ftpConnect(struct i_get *g);
 static bool gopherConnect(struct i_get *g);
 static bool dataConnect(struct i_get *g);
 static bool read_credentials(char *buffer);
@@ -361,13 +337,16 @@ static void i_get_free(struct i_get *g, bool nodata)
 }
 
 /* actually run the curl request, http or ftp or whatever */
-static CURLcode fetch_internet(struct i_get *g)
+static bool fetch_internet(struct i_get *g)
 {
-    CURLcode curlret;
+    bool rc;
+    int transfers;
     g->buffer = initString(&g->length);
     g->headers = initString(&g->headers_len);
-    curlret = curl_easy_perform(g->h);
-    return curlret;
+    rc = curl_multi_add_handle(global_multi_handle, g->h) == CURLM_OK;
+    g->state = TRANSFER_STATE_RUNNING;
+    if (g->foreground) while (g->state != TRANSFER_STATE_COMPLETE) transferPoll(200, &transfers);
+    return rc;
 }
 
 /*********************************************************************
@@ -893,6 +872,21 @@ static bool hasCustomHeader(const char *headers, const char *name)
 	return false;
 }
 
+void httpConnectCb(struct i_get *g)
+{
+    httpConnect(g);
+}
+
+void ftpConnectCb(struct i_get *g)
+{
+    ftpConnect(g);
+}
+
+void gopherConnectCb(struct i_get *g)
+{
+    gopherConnect(g);
+}
+
 bool httpConnect(struct i_get *g)
 {
     const char *url = g->url;
@@ -903,7 +897,7 @@ bool httpConnect(struct i_get *g)
     CURLcode curlret = CURLE_OK;
     struct curl_slist *custom_headers = NULL;
     const struct MIMETYPE *mt;
-    char creds_buf[MAXUSERPASS * 2 + 2]; /* creds abr. for credentials */
+    char *creds_buf = g->creds;
     bool still_fetching = true;
     char prot[MAXPROTLEN], host[MAXHOSTLEN];
     const char *post, *s;
@@ -918,7 +912,6 @@ bool httpConnect(struct i_get *g)
     int n;
 
     redirect_count = 0;
-
     if (!getProtHostURL(url, prot, host)) {
 // only the foreground http thread uses setError,
 // the traditional /bin/ed error system.
@@ -996,7 +989,7 @@ mimestream:
            stringEqualCI(prot, "ftps") ||
            stringEqualCI(prot, "scp") ||
            stringEqualCI(prot, "tftp") || stringEqualCI(prot, "sftp")) {
-        return ftpConnect(g, creds_buf);
+        return ftpConnect(g);
     } else {
         if (g->foreground)
             setError(MSG_WebProtBad, prot, "edbrowse");
@@ -1007,7 +1000,14 @@ mimestream:
         return false;
     }
 
-    h = http_curl_init(g);
+    if (g->state == TRANSFER_STATE_INIT) {
+        g->cb = httpConnectCb;
+        h = http_curl_init(g);
+    } else {
+        h = g->h;
+        goto http_transfer_running;
+    }
+
     if (!h) { // should never happen
         i_get_free(g, false);
         return false;
@@ -1153,36 +1153,36 @@ mimestream:
     if (curlret != CURLE_OK)
         goto curl_fail;
 
-    /* If we have a username and password, then tell libcurl about it.
-     * libcurl won't send it to the server unless server gave a 401 response.
-     * Libcurl selects the most secure form of auth provided by server. */
+/* If we have a username and password, then tell libcurl about it.
+* libcurl won't send it to the server unless server gave a 401 response.
+* Libcurl selects the most secure form of auth provided by server.
+*/
 
     if (stringEqual(creds_buf, ":"))
         getUserPass(g->urlcopy, creds_buf, false);
 // If the URL didn't have user and password, and getUserPass failed,
 // then creds_buf = ":".
     curlret = curl_easy_setopt(h, CURLOPT_USERPWD, creds_buf);
-    if (curlret != CURLE_OK)
-        goto curl_fail;
+    if (curlret != CURLE_OK) goto curl_fail;
 
 /* We are ready to make a transfer.  Here is where it gets complicated.
- * At the top of the loop, we perform the HTTP request.  It may fail entirely
- * (I.E., libcurl returns an indicator other than CURLE_OK).
- * We may be redirected.  Edbrowse needs finer control over the redirection
- * process than libcurl gives us.
- * Decide whether to accept the redirection, using the following criteria.
- * Does user permit redirects?  Will we exceed maximum allowable redirects?
- * We may be asked for authentication.  In that case, grab username and
- * password from the user.  If the server accepts the username and password,
- * then add it to the list of authentication records.  */
-
-    still_fetching = true;
+* At the top of the loop, we perform the HTTP request.  It may fail entirely
+* (I.E., libcurl returns an indicator other than CURLE_OK).
+* We may be redirected.  Edbrowse needs finer control over the redirection
+* process than libcurl gives us.
+* Decide whether to accept the redirection, using the following criteria.
+* Does user permit redirects?  Will we exceed maximum allowable redirects?
+* We may be asked for authentication.  In that case, grab username and
+* password from the user.  If the server accepts the username and password,
+* then add it to the list of authentication records.  */
 
     if (!post_request && (g->headrequest || presentInCache(g->urlcopy))) {
         head_request = true;
         curl_easy_setopt(h, CURLOPT_NOBODY, 1l);
     }
 
+http_transfer_running:
+    still_fetching = true;
     while (still_fetching == true) {
         char *redir = NULL;
 
@@ -1191,10 +1191,11 @@ mimestream:
             (cf->mt = mt = findMimeByURL(g->urlcopy, &sxfirst)) &&
             !(mt->from_file | mt->down_url) &&
             !(mt->outtype && g->playonly)) {
-            curl_easy_cleanup(h);
+            eb_curl_handle_cleanup(h);
             goto mimestream;
         }
-
+// We also get called on a completed transfer
+        if (g->state == TRANSFER_STATE_COMPLETE) goto http_transfer_complete;
         if (head_request && g->down_force == 1) {
             curl_easy_setopt(h, CURLOPT_NOBODY, 0l);
             head_request = false;
@@ -1205,24 +1206,29 @@ mimestream:
 
 perform:
         g->is_http = g->cacheable = true;
-        if(local2) {
+        if (local2) {
             g->buffer = initString(&g->length);
             g->headers = initString(&g->headers_len);
             g->code = 200;
-            if(head_request) {
+            if (head_request) {
                 curlret = CURLE_OK;
             } else {
                 curlret = CURLE_COULDNT_CONNECT;
                 i_puts(MSG_NotInCache);
             }
         } else {
-            curlret = fetch_internet(g);
-            scan_http_headers(g, false);
+            if (!fetch_internet(g)) {
+                curlret = CURLE_COULDNT_CONNECT; // todo: actually handle the correct error
+                goto curl_fail;
+            }
+            return true;
         }
-
+http_transfer_complete:
+        curlret = g->curl_code;
+        if (!local2) scan_http_headers(g, false);
         if (g->down_state == 6) {
 // Header has indicated a plugin by content type or protocol or suffix.
-            curl_easy_cleanup(h);
+            eb_curl_handle_cleanup(h);
             mt = cf->mt;
             goto mimestream;
         }
@@ -1266,13 +1272,12 @@ they go where they go, so this doesn't come up very often.
 // We spawn a thread to do this, then return, but g could go away
 // before the child thread has a chance to read its contents.
             static struct i_get g0;
-            pthread_t tid;
             nzFree0(g->buffer);
             g->length = 0;
             g0 = *g; // structure copy
             if (custom_headers)
                 curl_slist_free_all(custom_headers);
-            curl_easy_cleanup(h);
+            eb_curl_handle_cleanup(h);
             nzFree(postb);
             nzFree(referrer);
 
@@ -1291,16 +1296,12 @@ Don't forget to free it in i_get_free().
 
             g0.misprot = cloneString(g0.url);
             g0.url = g0.misprot;
-            pthread_create(&tid, NULL, httpConnectBack1,
-                       (void *)&g0);
-// I will assume the thread was created.
-// Don't call i_get_free(g); the child thread is using those strings.
-            return true;
+            return httpConnectBack1(&g0);
         }
 
         if (g->down_state == 3 || g->down_state == -1) {
             i_get_free(g, true);
-            curl_easy_cleanup(h);
+            eb_curl_handle_cleanup(h);
             nzFree(referrer);
             return false;
         }
@@ -1323,7 +1324,7 @@ Don't forget to free it in i_get_free().
             }
             if (custom_headers)
                 curl_slist_free_all(custom_headers);
-            curl_easy_cleanup(h);
+            eb_curl_handle_cleanup(h);
             nzFree(postb);
             nzFree(referrer);
             i_get_free(g, true);
@@ -1466,7 +1467,7 @@ Don't forget to free it in i_get_free().
             }
         } else {    /* not redirect, not 401 */
             if (head_request) {
-                if(g->headrequest) {
+                if (g->headrequest) {
                     nzFree0(g->buffer);
                     g->length = 0;
                     nzFree0(referrer);
@@ -1505,7 +1506,7 @@ Don't forget to free it in i_get_free().
 curl_fail:
     if (custom_headers)
         curl_slist_free_all(custom_headers);
-    curl_easy_cleanup(h);
+    eb_curl_handle_cleanup(h);
     nzFree(postb);
 
     if (curlret != CURLE_OK) {
@@ -1555,120 +1556,130 @@ curl_fail:
     return transfer_status;
 }
 
-static int tsn;			// thread sequence number
+static int tsn; // thread sequence number
 
-void *httpConnectBack1(void *ptr)
+static void httpConnectBack2Cb(struct i_get *g);
+static void httpConnectBack3Cb(struct i_get *g);
+bool httpConnectBack1(struct i_get *g0)
 {
-	struct i_get *g0 = ptr;
-	struct i_get g = *g0;	// structure copy
-	struct BG_JOB *job;
-	bool rc;
-	g.down_force = 1;
-	g.down_state = 4;
-	g.pg_ok = false;
+    struct i_get g = *g0;
+    struct BG_JOB *job;
+    bool rc;
+    g.down_force = 1;
+    g.down_state = 4;
+    g.pg_ok = false;
 // urlcopy will be recomputed on the next http call
-	nzFree0(g.urlcopy);
+    nzFree0(g.urlcopy);
 // Other things we should clean up?
-	g.tsn = ++tsn;
-	debugPrint(3, "bg thread %d", tsn);
-	i_puts(MSG_DownProgress);
+    g.tsn = ++tsn;
+    debugPrint(3, "bg thread %d", tsn);
+    i_puts(MSG_DownProgress);
 // push job onto the list for tracking and display
-	job = allocMem(sizeof(struct BG_JOB) + strlen(g.down_file));
-	job->state = 4;
-	strcpy(job->file, g.down_file);
-	job->file2 = g.down_file2 - g.down_file;
+    job = allocMem(sizeof(struct BG_JOB) + strlen(g.down_file));
+    job->state = 4;
+    strcpy(job->file, g.down_file);
+    job->file2 = g.down_file2 - g.down_file;
 // round file size up to the nearest chunk.
 // This will come out 0 only if the true size is 0.
-	job->fsize = ((g.hcl + (CHUNKSIZE - 1)) / CHUNKSIZE);
-	addToListBack(&down_jobs, job);
-	rc = httpConnect(&g);
-	job->state = (rc ? 0 : -1);
-	nzFree(g.cfn);
-	nzFree(g.referrer);
-	return NULL;
+    job->fsize = ((g.hcl + (CHUNKSIZE - 1)) / CHUNKSIZE);
+    addToListBack(&down_jobs, job);
+    rc = httpConnect(&g);
+    job->state = (rc ? 0 : -1);
+    nzFree(g.cfn);
+    nzFree(g.referrer);
+    return rc;
 }
 
-void *httpConnectBack2(void *ptr)
+void httpConnectBack2(Tag *t)
 {
-	Tag *t = ptr;
-	bool rc;
-	struct i_get g;
-	memset(&g, 0, sizeof(g));
-	g.thisfile = t->f0->fileName;
-	g.uriEncoded = true;
-	g.url = t->href;
-	g.down_force = 2;
-	g.tsn = ++tsn;
-	debugPrint(3, "jsbg thread %d", tsn);
-	rc = httpConnect(&g);
-	nzFree(g.cfn);
-	nzFree(g.referrer);
-	t->loadsuccess = rc;
-	t->hcode = g.code;
-	if (rc) {
+    struct i_get *g = allocMem(sizeof(struct i_get));
+    memset(g, 0, sizeof(struct i_get));
+    g->thisfile = t->f0->fileName;
+    g->uriEncoded = true;
+    g->url = t->href;
+    g->down_force = 2;
+    g->tsn = ++tsn;
+    debugPrint(3, "jsbg thread %d", tsn);
+// overload gotag to track the tag without needing a different signature
+    g->gotag = t;
+    t->get = g;
+    httpConnect(g);
+    g->cb = httpConnectBack2Cb;
+}
+
+static void httpConnectBack2Cb(struct i_get *g)
+{
+    Tag *t = g->gotag;
+    bool rc = httpConnect(g);
+    t->threadjoined = true;
+    nzFree(g->cfn);
+    nzFree(g->referrer);
+    t->loadsuccess = rc;
+    t->hcode = g->code;
+    if (rc) {
 // Rarely, a js file is not in utf8; convert it here, inside the thread.
-		char *b = force_utf8(g.buffer, g.length);
-		if (!b)
-			b = g.buffer;
-		else
-			nzFree(g.buffer);
+        char *b = force_utf8(g->buffer, g->length);
+        if (!b) b = g->buffer;
+        else nzFree(g->buffer);
 // don't know why t->value would be anything
-		nzFree(t->value);
-		if(t->action == TAG_LINK &&
-		!cssCompatibleContent(g.content))
-			nzFree0(b);
-		t->value = b;
-	}
-	return NULL;
+        nzFree(t->value);
+        if (
+            t->action == TAG_LINK &&
+            !cssCompatibleContent(g->content)
+        ) nzFree0(b);
+        t->value = b;
+    }
 }
 
-void *httpConnectBack3(void *ptr)
+void httpConnectBack3(Tag *t)
 {
-	Tag *t = ptr;
-	bool rc;
-	struct i_get g;
-	char *outgoing_body = 0, *outgoing_headers = 0;
-	memset(&g, 0, sizeof(g));
-	g.thisfile = t->f0->fileName;
-	g.uriEncoded = true;
-	g.url = t->href;
-	g.custom_h = t->custom_h;
-	g.headers_p = &outgoing_headers;
-	g.down_force = 2;
-	g.tsn = ++tsn;
-	debugPrint(3, "xhr thread %d", tsn);
-	rc = httpConnect(&g);
-	outgoing_body = g.buffer;
-	t->loadsuccess = rc;
-		t->hcode = g.code;
-	if(rc) {
-		char *a;
-		int l;
+    struct i_get *g = allocMem(sizeof(struct i_get));
+    memset(g, 0, sizeof(*g));
+    g->thisfile = t->f0->fileName;
+    g->uriEncoded = true;
+    g->url = t->href;
+    g->custom_h = t->custom_h;
+    g->down_force = 2;
+    g->tsn = ++tsn;
+    debugPrint(3, "xhr thread %d", tsn);
+    g->gotag = t;
+    httpConnect(g);
+    g->cb = httpConnectBack3Cb;
+}
+
+static void httpConnectBack3Cb(struct i_get *g)
+{
+    Tag *t = g->gotag;
+    bool rc = httpConnect(g);
+    char *outgoing_body = g->buffer, *outgoing_headers = NULL;
+    t->threadjoined = true;
+    g->headers_p = &outgoing_headers;
+    t->loadsuccess = rc;
+    t->hcode = g->code;
+    if (rc) {
+        char *a;
+        int l;
 // don't know why t->value would be anything
-		nzFree(t->value);
-		a = initString(&l);
-		if (outgoing_headers == 0)
-			outgoing_headers = emptyString;
-		if (outgoing_body == 0)
-			outgoing_body = emptyString;
-		stringAndNum(&a, &l, rc);
-		stringAndString(&a, &l, "\r\n\r\n");
-		stringAndNum(&a, &l, g.code);
-		stringAndString(&a, &l, "\r\n\r\n");
-		stringAndString(&a, &l, g.cfn ? g.cfn : t->href);
-		stringAndString(&a, &l, "\r\n\r\n");
-		stringAndString(&a, &l, outgoing_headers);
-		stringAndString(&a, &l, outgoing_body);
-		while (l && isspaceByte(a[l - 1]))
-			a[--l] = 0;
-		t->value = a;
-	}
-	nzFree(g.referrer);
-	nzFree(g.cfn);
-	nzFree(outgoing_headers);
-	nzFree(outgoing_body);
-	nzFree0(t->custom_h);
-	return NULL;
+        nzFree(t->value);
+        a = initString(&l);
+        if (outgoing_headers == 0) outgoing_headers = emptyString;
+        if (outgoing_body == 0) outgoing_body = emptyString;
+        stringAndNum(&a, &l, rc);
+        stringAndString(&a, &l, "\r\n\r\n");
+        stringAndNum(&a, &l, g->code);
+        stringAndString(&a, &l, "\r\n\r\n");
+        stringAndString(&a, &l, g->cfn ? g->cfn : t->href);
+        stringAndString(&a, &l, "\r\n\r\n");
+        stringAndString(&a, &l, outgoing_headers);
+        stringAndString(&a, &l, outgoing_body);
+        while (l && isspaceByte(a[l - 1])) a[--l] = 0;
+        t->value = a;
+    }
+    nzFree(g->referrer);
+    nzFree(g->cfn);
+    nzFree(outgoing_headers);
+    nzFree(outgoing_body);
+    nzFree0(t->custom_h);
 }
 
 // copy text over to the buffer but change < to &lt; etc,
@@ -2089,142 +2100,137 @@ void ebcurl_setError(CURLcode curlret, const char *url, int action,
 }
 
 /* Like httpConnect, but for ftp */
-static bool ftpConnect(struct i_get *g, char *creds_buf)
+static bool ftpConnect(struct i_get *g)
 {
-	CURL *h;		// the curl handle for ftp
-	int protLength;		/* length of "ftp://" */
-	bool transfer_success = false;
-	bool has_slash, is_scp;
-	CURLcode curlret = CURLE_OK;
-	const char *url = g->url;
-
-	protLength = strchr(url, ':') - url + 3;
+    char *creds_buf = g->creds;
+    CURL *h; // the curl handle for ftp
+    int protLength; /* length of "ftp://" */
+    bool transfer_success = false;
+    bool has_slash, is_scp;
+    CURLcode curlret = CURLE_OK;
+    const char *url = g->url;
+    if (g->state == TRANSFER_STATE_COMPLETE) goto ftp_transferred;
+    g->cb = ftpConnectCb;
+    protLength = strchr(url, ':') - url + 3;
 /* scp is somewhat unique among the protocols handled here */
-	is_scp = memEqualCI(url, "scp", 3);
+    is_scp = memEqualCI(url, "scp", 3);
 
-	h = http_curl_init(g);
-	if (!h) goto ftp_transfer_fail;
-	if (!netrc && stringEqual(creds_buf, ":") && memEqualCI(url, "ftp", 3)) {
-		curlret = curl_easy_setopt(h, CURLOPT_USERPWD, 
-		"anonymous:ftp@example.com");
-		if (curlret != CURLE_OK) goto ftp_transfer_fail;
-	}
+    h = http_curl_init(g);
+    if (!h) goto ftp_transfer_fail;
+    if (!netrc && stringEqual(creds_buf, ":") && memEqualCI(url, "ftp", 3)) {
+        curlret = curl_easy_setopt(
+            h, CURLOPT_USERPWD, "anonymous:ftp@example.com");
+        if (curlret != CURLE_OK) goto ftp_transfer_fail;
+    }
 
-	urlSanitize(g, 0);
+    urlSanitize(g, 0);
 
 /* libcurl appends an implicit slash to URLs like "ftp://foo.com".
 * Be explicit, so that edbrowse knows that we have a directory. */
-	if (!strchr(g->urlcopy + protLength, '/'))
-		strcpy(g->urlcopy + g->urlcopy_l++, "/");
+    if (!strchr(g->urlcopy + protLength, '/'))
+        strcpy(g->urlcopy + g->urlcopy_l++, "/");
 
-	curlret = setCurlURL(h, g->urlcopy);
-	if (curlret != CURLE_OK)
-		goto ftp_transfer_fail;
+    curlret = setCurlURL(h, g->urlcopy);
+    if (curlret != CURLE_OK) goto ftp_transfer_fail;
 
-	has_slash = g->urlcopy[g->urlcopy_l - 1] == '/';
+    has_slash = g->urlcopy[g->urlcopy_l - 1] == '/';
 /* don't download a directory listing, we want to see that */
 /* Fetching a directory will fail in the special case of scp. */
-	if (!g->down_force)
-		g->down_state = (has_slash ? 0 : 1);
-	g->down_length = 0;
-	g->down_msg = MSG_FTPDownload;
-	if (is_scp)
-		g->down_msg = MSG_SCPDownload;
+    if (!g->down_force) g->down_state = (has_slash ? 0 : 1);
+    g->down_length = 0;
+    g->down_msg = MSG_FTPDownload;
+    if (is_scp) g->down_msg = MSG_SCPDownload;
 
-	curlret = fetch_internet(g);
+    if (!fetch_internet(g)) goto ftp_transfer_fail;
 
-	if (g->down_state == 5) {
+ftp_transferred:
+    curlret = g->curl_code;
+    if (g->down_state == 5) {
 // user has directed a download of this file in the background.
 // We spawn a thread to do this, then return, but g could go away
 // before the child thread has a chance to read its contents.
-		static struct i_get g0;
-		pthread_t tid;
-		nzFree0(g->buffer);
-		g->length = 0;
-		g0 = *g;	// structure copy
-		curl_easy_cleanup(h);
-		pthread_create(&tid, NULL, httpConnectBack1, (void *)&g0);
-// I will assume the thread was created.
-// Don't call i_get_free(g); the child thread is using those strings.
-		return true;
-	}
+        static struct i_get g0;
+        nzFree0(g->buffer);
+        g->length = 0;
+        g0 = *g; // structure copy
+        eb_curl_handle_cleanup(h);
+        return httpConnectBack1(&g0);
+    }
 
-	if (g->down_state == 3 || g->down_state == -1) {
-		i_get_free(g, true);
-		curl_easy_cleanup(h);
-		return false;
-	}
+    if (g->down_state == 3 || g->down_state == -1) {
+        i_get_free(g, true);
+        eb_curl_handle_cleanup(h);
+        return false;
+    }
 
-	if (g->down_state == 4) {
-		bool r = true;
-		if (curlret != CURLE_OK) {
-			r = false;
-			ebcurl_setError(curlret, g->urlcopy, 1, g->error);
-		} else {
-			i_printf(MSG_DownSuccess);
-			printf(": %s\n", g->down_file2);
-		}
-		curl_easy_cleanup(h);
-		i_get_free(g, true);
-		return r;
-	}
+    if (g->down_state == 4) {
+        bool r = true;
+        if (curlret != CURLE_OK) {
+            r = false;
+            ebcurl_setError(curlret, g->urlcopy, 1, g->error);
+        } else {
+            i_printf(MSG_DownSuccess);
+            printf(": %s\n", g->down_file2);
+        }
+        eb_curl_handle_cleanup(h);
+        i_get_free(g, true);
+        return r;
+    }
 
-	if (g->length >= CHUNKSIZE && showProgress == 'd')
-		nl();		/* We printed dots, so terminate them with newline */
+    if (g->length >= CHUNKSIZE && showProgress == 'd')
+        nl(); /* We printed dots, so terminate them with newline */
 
-	if (g->down_state == 2) {
-		close(g->down_fd);
-		setError(MSG_DownSuccess);
-		i_get_free(g, true);
-		curl_easy_cleanup(h);
-		return false;
-	}
+    if (g->down_state == 2) {
+        close(g->down_fd);
+        setError(MSG_DownSuccess);
+        i_get_free(g, true);
+        eb_curl_handle_cleanup(h);
+        return false;
+    }
 
-/* Should we run this code on any error condition? */
-/* The SSH error pops up under sftp. */
-	if (curlret == CURLE_FTP_COULDNT_RETR_FILE ||
-	    curlret == CURLE_REMOTE_FILE_NOT_FOUND || curlret == CURLE_SSH) {
-		if (has_slash | is_scp)
-			transfer_success = false;
-		else {		/* try appending a slash. */
-			strcpy(g->urlcopy + g->urlcopy_l++, "/");
-			g->down_state = 0;
-			cnzFree0(g->down_file);
-			curlret = setCurlURL(h, g->urlcopy);
-			if (curlret != CURLE_OK)
-				goto ftp_transfer_fail;
-
-			curlret = fetch_internet(g);
-			if (curlret != CURLE_OK)
-				transfer_success = false;
-			else {
-				ftp_listing(g);
-				transfer_success = true;
-			}
-		}
-	} else if (curlret == CURLE_OK) {
-		if (has_slash)
-			ftp_listing(g);
-		transfer_success = true;
-	} else
-		transfer_success = false;
+/* Should we run this code on any error condition?
+* The SSH error pops up under sftp. */
+    if (
+        curlret == CURLE_FTP_COULDNT_RETR_FILE ||
+        curlret == CURLE_REMOTE_FILE_NOT_FOUND ||
+        curlret == CURLE_SSH
+    ) {
+        if (has_slash || is_scp) transfer_success = false;
+        else { // try appending a slash.
+            strcpy(g->urlcopy + g->urlcopy_l++, "/");
+            g->down_state = 0;
+            cnzFree0(g->down_file);
+            curlret = setCurlURL(h, g->urlcopy);
+            if (curlret != CURLE_OK) goto ftp_transfer_fail;
+            return fetch_internet(g);
+        }
+    } else {
+        ftp_listing(g);
+        transfer_success = true;
+    }
+    if (curlret == CURLE_OK) {
+        if (has_slash) ftp_listing(g);
+        transfer_success = true;
+    } else transfer_success = false;
 
 ftp_transfer_fail:
-	if (h)
-		curl_easy_cleanup(h);
-	if (transfer_success == false) {
-		if (curlret != CURLE_OK)
-			ebcurl_setError(curlret, g->urlcopy,
-					(g->foreground ? 0 : 1), g->error);
-	}
-	if (transfer_success == true && !stringEqual(url, g->urlcopy)) {
-		g->cfn = g->urlcopy;
-		g->urlcopy = 0;
-	}
+    eb_curl_handle_cleanup(h);
+    if (!transfer_success) {
+        if (curlret != CURLE_OK)
+            ebcurl_setError(
+                curlret,
+                g->urlcopy,
+                (g->foreground ? 0 : 1),
+                g->error
+            );
+    }
+    if (transfer_success && !stringEqual(url, g->urlcopy)) {
+        g->cfn = g->urlcopy;
+        g->urlcopy = 0;
+    }
 
-	i_get_free(g, !transfer_success);
-
-	return transfer_success;
+    i_get_free(g, !transfer_success);
+    return transfer_success;
 }
 
 int ftpWrite(const char *url)
@@ -2300,141 +2306,137 @@ fail:
 /* Like httpConnect, but for gopher */
 static bool gopherConnect(struct i_get *g)
 {
-	CURL *h;		// the curl handle for gopher
-	int protLength;		/* length of "gopher://" or "gophers://" */
-	bool transfer_success = false;
-	bool has_slash;
-	char first = 0;
-	char *s;
-	CURLcode curlret = CURLE_OK;
-	const char *url = g->url;
+    CURL *h; // the curl handle for gopher
+    int protLength;		/* length of "gopher://" or "gophers://" */
+    bool transfer_success = false;
+    bool has_slash;
+    char first = 0;
+    char *s;
+    CURLcode curlret = CURLE_OK;
+    const char *url = g->url;
 
-	protLength = strchr(url, ':') - url + 3;
-	h = http_curl_init(g);
-	if (!h)
-		goto gopher_transfer_fail;
-	urlSanitize(g, 0);
+    protLength = strchr(url, ':') - url + 3;
+    if (g->state == TRANSFER_STATE_INIT) {
+        h = http_curl_init(g);
+        if (!h) goto gopher_transfer_fail;
+        g->cb = gopherConnectCb;
+        urlSanitize(g, 0);
 
 /* libcurl appends an implicit slash to URLs like "gopher://foo.com".
 * Be explicit, so that edbrowse knows if we have a directory. */
-	if (!strchr(g->urlcopy + protLength, '/'))
-		strcpy(g->urlcopy + g->urlcopy_l, "/");
-	curlret = setCurlURL(h, g->urlcopy);
-	if (curlret != CURLE_OK)
-		goto gopher_transfer_fail;
+        if (!strchr(g->urlcopy + protLength, '/'))
+            strcpy(g->urlcopy + g->urlcopy_l, "/");
+        curlret = setCurlURL(h, g->urlcopy);
+        if (curlret != CURLE_OK) goto gopher_transfer_fail;
+    }
+    has_slash = g->urlcopy[strlen(g->urlcopy) - 1] == '/';
+    s = strchr(g->urlcopy + protLength, '/');
+    if (s) first = s[1];
 
-	has_slash = g->urlcopy[strlen(g->urlcopy) - 1] == '/';
-/* don't download a directory listing, we want to see that */
-	g->down_state = (has_slash ? 0 : 1);
-	g->down_length = 0;
-	g->down_msg = MSG_GopherDownload;
-// That's the default, let the leading character override
-	s = strchr(g->urlcopy + protLength, '/');
-	if (s && (first = s[1])) {
-// almost every file type downloads.
-		g->down_state = 1;
 // 0 is tricky because "05" and "09" can mean binary
 // in doubt, treat as integer and skip leading 0s
-		while (first == '0' && isdigitByte(s[2])) {
-			s++;
-			first = s[1];
-		}
-		if (strchr("017h", first))
-			g->down_state = 0;
-		if (first == '1' || first == '7')
-			has_slash = true;
-	}
+    while (first == '0' && isdigitByte(s[2])) {
+        s++;
+        first = s[1];
+    }
 
-	if (g->down_force)
-		g->down_state = 4;
+    if (first == '1' || first == '7')
+        has_slash = true;
+/* don't download a directory listing, we want to see that */
+    if (g->state != TRANSFER_STATE_INIT) {
+        g->down_state = (has_slash ? 0 : 1);
+        g->down_length = 0;
+        g->down_msg = MSG_GopherDownload;
+// That's the default, let the leading character override
+        if (strchr("017h", first))
+            g->down_state = 0;
 
-	curlret = fetch_internet(g);
+        if (g->down_force)
+            g->down_state = 4;
 
-	if (g->down_state == 5) {
+        if (g->down_state == 5) {
 // user has directed a download of this file in the background.
 // We spawn a thread to do this, then return, but g could go away
 // before the child thread has a chance to read its contents.
-		static struct i_get g0;
-		pthread_t tid;
-		nzFree0(g->buffer);
-		g->length = 0;
-		g0 = *g;	// structure copy
-		curl_easy_cleanup(h);
-		pthread_create(&tid, NULL, httpConnectBack1, (void *)&g0);
-// I will assume the thread was created.
-// Don't call i_get_free(g); the child thread is using those strings.
-		return true;
-	}
+            static struct i_get g0;
+            nzFree0(g->buffer);
+            g->length = 0;
+            g0 = *g; // structure copy
+            eb_curl_handle_cleanup(h);
+            return httpConnectBack1(&g0);
+        }
 
-	if (g->down_state == 3 || g->down_state == -1) {
-		i_get_free(g, true);
-		curl_easy_cleanup(h);
-		return false;
-	}
+        if (g->down_state == 3 || g->down_state == -1) {
+            i_get_free(g, true);
+            eb_curl_handle_cleanup(h);
+            return false;
+        }
+        return fetch_internet(g);
+    }
+    eb_curl_handle_cleanup(g->h);
+    curlret = g->curl_code;
+    if (g->down_state == 4) {
+        bool r = true;
+        if (curlret != CURLE_OK) {
+            r = false;
+            ebcurl_setError(curlret, g->urlcopy, 1, g->error);
+        } else {
+            i_printf(MSG_DownSuccess);
+            printf(": %s\n", g->down_file2);
+        }
 
-	if (g->down_state == 4) {
-		bool r = true;
-		if (curlret != CURLE_OK) {
-			r = false;
-			ebcurl_setError(curlret, g->urlcopy, 1, g->error);
-		} else {
-			i_printf(MSG_DownSuccess);
-			printf(": %s\n", g->down_file2);
-		}
-		curl_easy_cleanup(h);
-		i_get_free(g, true);
-		return r;
-	}
+        i_get_free(g, true);
+        return r;
+    }
 
-	if (g->length >= CHUNKSIZE && showProgress == 'd')
-		nl();		/* We printed dots, so terminate them with newline */
+    if (g->length >= CHUNKSIZE && showProgress == 'd') nl(); // We printed dots, so terminate them with newline
 
-	if (g->down_state == 2) {
-		close(g->down_fd);
-		setError(MSG_DownSuccess);
-		i_get_free(g, true);
-		curl_easy_cleanup(h);
-		return false;
-	}
+    if (g->down_state == 2) {
+        close(g->down_fd);
+        setError(MSG_DownSuccess);
+        i_get_free(g, true);
+        return false;
+    }
 
-	if (curlret == CURLE_OK) {
-		if (has_slash)
-			gopher_listing(g);
-		transfer_success = true;
-	} else
-		transfer_success = false;
+    if (curlret == CURLE_OK) {
+        if (has_slash) gopher_listing(g);
+        transfer_success = true;
+    } else transfer_success = false;
 
 gopher_transfer_fail:
-	if (h)
-		curl_easy_cleanup(h);
-	if (!transfer_success) {
-		if (curlret != CURLE_OK)
-			ebcurl_setError(curlret, g->urlcopy,
-					(g->foreground ? 0 : 1), g->error);
-		i_get_free(g, true);
-		return false;
-	}
+    if (h) curl_easy_cleanup(h);
+    if (!transfer_success) {
+        if (curlret != CURLE_OK)
+            ebcurl_setError(
+                curlret,
+                g->urlcopy,
+                (g->foreground ? 0 : 1),
+                g->error
+            );
+        i_get_free(g, true);
+        return false;
+    }
 
-	if (!stringEqual(url, g->urlcopy))
-		g->cfn = g->urlcopy;
-		else nzFree(g->urlcopy);
-	g->urlcopy = 0;
+    if (!stringEqual(url, g->urlcopy))
+        g->cfn = g->urlcopy;
+    else nzFree(g->urlcopy);
+    g->urlcopy = 0;
 
-	if (first == '0') {
+    if (first == '0') {
 // it's a text file, neeed to undos.
 // The curl callback function always makes sure there is an extra byte at the end.
-		int i, j;
-		g->buffer[g->length] = 0;
-		for (i = j = 0; i < g->length; ++i) {
-			if (g->buffer[i] == '\r' && g->buffer[i + 1] == '\n')
-				continue;
-			g->buffer[j++] = g->buffer[i];
-		}
-		g->buffer[j] = 0;
-		g->length = j;
-	}
+        int i, j;
+        g->buffer[g->length] = 0;
+        for (i = j = 0; i < g->length; ++i) {
+            if (g->buffer[i] == '\r' && g->buffer[i + 1] == '\n')
+                continue;
+            g->buffer[j++] = g->buffer[i];
+        }
+        g->buffer[j] = 0;
+        g->length = j;
+    }
 
-	return true;
+    return true;
 }
 
 /*********************************************************************
@@ -2545,98 +2547,85 @@ my_curl_safeSocket(void *clientp, curl_socket_t socketfd, curlsocktype purpose)
 
 static CURL *http_curl_init(struct i_get *g)
 {
-	CURLcode curl_init_status = CURLE_OK;
-	long curl_auth;
-	CURL *h = curl_easy_init();
-	if (h == NULL)
-		goto libcurl_init_fail;
-	g->h = h;
-	curl_init_status =
-	    curl_easy_setopt(h, CURLOPT_SHARE, global_share_handle);
-	if (curl_init_status != CURLE_OK)
-		goto libcurl_init_fail;
-	curl_init_status = curl_easy_setopt(h, CURLOPT_COOKIEFILE, "");
-	if (curl_init_status != CURLE_OK)
-		goto libcurl_init_fail;
-	curl_netrc(h);
+    CURLcode curl_init_status = CURLE_OK;
+    long curl_auth;
+    CURL *h = curl_easy_init();
+    if (h == NULL) goto libcurl_init_fail;
+    g->h = h;
+// so transferPoll() can find the appropriate i_get structure
+    curl_easy_setopt(h, CURLOPT_PRIVATE, g);
+    curl_init_status = curl_easy_setopt(h, CURLOPT_SHARE, global_share_handle);
+    if (curl_init_status != CURLE_OK) goto libcurl_init_fail;
+    curl_init_status = curl_easy_setopt(h, CURLOPT_COOKIEFILE, "");
+    if (curl_init_status != CURLE_OK) goto libcurl_init_fail;
+    curl_netrc(h);
 // Lots of these setopt calls shouldn't fail.  They just diddle a struct.
-	curl_easy_setopt(h, CURLOPT_SOCKOPTFUNCTION, my_curl_safeSocket);
-	curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, eb_curl_callback);
-	curl_easy_setopt(h, CURLOPT_WRITEDATA, g);
-	curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, curl_header_callback);
-	curl_easy_setopt(h, CURLOPT_HEADERDATA, g);
-	if (debugLevel >= 4)
-		curl_easy_setopt(h, CURLOPT_VERBOSE, 1l);
-	curl_easy_setopt(h, CURLOPT_DEBUGFUNCTION, ebcurl_debug_handler);
-	curl_easy_setopt(h, CURLOPT_DEBUGDATA, g);
-	curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0l);
-	curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, curl_progress);
-	curl_easy_setopt(h, CURLOPT_PROGRESSDATA, g);
-	if(pubKey)
-		curl_easy_setopt(h, CURLOPT_SSH_PUBLIC_KEYFILE, pubKey);
-	curl_easy_setopt(h, CURLOPT_BUFFERSIZE, CHUNKSIZE);
-	curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT, webTimeout);
-	curl_easy_setopt(h, CURLOPT_USERAGENT, currentAgent);
-	curl_easy_setopt(h, CURLOPT_SSLVERSION, (long)CURL_SSLVERSION_DEFAULT);
+    curl_easy_setopt(h, CURLOPT_SOCKOPTFUNCTION, my_curl_safeSocket);
+    curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, eb_curl_callback);
+    curl_easy_setopt(h, CURLOPT_WRITEDATA, g);
+    curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, curl_header_callback);
+    curl_easy_setopt(h, CURLOPT_HEADERDATA, g);
+    if (debugLevel >= 4) curl_easy_setopt(h, CURLOPT_VERBOSE, 1l);
+    curl_easy_setopt(h, CURLOPT_DEBUGFUNCTION, ebcurl_debug_handler);
+    curl_easy_setopt(h, CURLOPT_DEBUGDATA, g);
+    curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0l);
+    curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, curl_progress);
+    curl_easy_setopt(h, CURLOPT_PROGRESSDATA, g);
+    if (pubKey) curl_easy_setopt(h, CURLOPT_SSH_PUBLIC_KEYFILE, pubKey);
+    curl_easy_setopt(h, CURLOPT_BUFFERSIZE, CHUNKSIZE);
+    curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT, webTimeout);
+    curl_easy_setopt(h, CURLOPT_USERAGENT, currentAgent);
+    curl_easy_setopt(h, CURLOPT_SSLVERSION, (long)CURL_SSLVERSION_DEFAULT);
 /* We're doing this manually for now.
-	curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, allowRedirection);
+    curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, allowRedirection);
 */
-	curl_easy_setopt(h, CURLOPT_AUTOREFERER, (long)sendReferrer);
+    curl_easy_setopt(h, CURLOPT_AUTOREFERER, (long)sendReferrer);
 // Keep the reply of a proxy to CONNECT away from the header callback.
 // It does not describe the document either, and the proxy is not the
 // site. libcurl offers this since 7.54.0.
 #if LIBCURL_VERSION_NUM >= 0x073600
-	curl_easy_setopt(h, CURLOPT_SUPPRESS_CONNECT_HEADERS, 1l);
+    curl_easy_setopt(h, CURLOPT_SUPPRESS_CONNECT_HEADERS, 1l);
 #endif
-	if (ftpActive)
-		curl_easy_setopt(h, CURLOPT_FTPPORT, "-");
-	else
-		curl_easy_setopt(h, CURLOPT_FTPPORT, NULL);
+    if (ftpActive) curl_easy_setopt(h, CURLOPT_FTPPORT, "-");
+    else curl_easy_setopt(h, CURLOPT_FTPPORT, NULL);
 /* See "man curl_easy_setopt.3" for info on CURLOPT_FTPPORT.  Supplying
 * "-" makes libcurl select the best IP address for active ftp. */
-
 /*
 * tell libcurl to pick the strongest method from basic, digest and ntlm authentication
 * don't use any auth method by default as it will prefer Negotiate to NTLM,
 * and it looks like in most cases microsoft IIS says it supports both and libcurl
 * doesn't fall back to NTLM when it discovers that Negotiate isn't set up on a system
 */
-	curl_auth = CURLAUTH_BASIC | CURLAUTH_DIGEST | CURLAUTH_NTLM;
-	if (curlAuthNegotiate)
+    curl_auth = CURLAUTH_BASIC | CURLAUTH_DIGEST | CURLAUTH_NTLM;
+    if (curlAuthNegotiate)
 #ifdef CURLAUTH_NEGOTIATE
-		curl_auth |= CURLAUTH_NEGOTIATE;
+        curl_auth |= CURLAUTH_NEGOTIATE;
 #else
-		curl_auth |= CURLAUTH_GSSNEGOTIATE;	/* libcurl < 7.38 */
+        curl_auth |= CURLAUTH_GSSNEGOTIATE;	/* libcurl < 7.38 */
 #endif
-	curl_easy_setopt(h, CURLOPT_HTTPAUTH, curl_auth);
+    curl_easy_setopt(h, CURLOPT_HTTPAUTH, curl_auth);
 
 // If you run into DH key too small, set SECLEVEL = 1.
 // However, this only works for openssl.
 // Without this line, you are at the whim of /etc/ssl/openssl.cnf, which might
 // set a smaller key size, which most servers don't care about, but some do.
-	if(curlCiphers)
-		curl_easy_setopt(h, CURLOPT_SSL_CIPHER_LIST, curlCiphers);
-	if(curlIPV == 4)
-		curl_easy_setopt(h, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
-	if(curlIPV == 6)
-		curl_easy_setopt(h, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V6);
+    if (curlCiphers) curl_easy_setopt(h, CURLOPT_SSL_CIPHER_LIST, curlCiphers);
+    if (curlIPV == 4) curl_easy_setopt(h, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+    if (curlIPV == 6) curl_easy_setopt(h, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V6);
 
 /* The next few setopt calls could allocate or perform file I/O. */
-	g->error[0] = '\0';
-	curl_init_status = curl_easy_setopt(h, CURLOPT_ERRORBUFFER, g->error);
-	if (curl_init_status != CURLE_OK)
-		goto libcurl_init_fail;
-	curl_init_status = curl_easy_setopt(h, CURLOPT_ENCODING, "");
-	if (curl_init_status != CURLE_OK)
-		goto libcurl_init_fail;
+    g->error[0] = '\0';
+    curl_init_status = curl_easy_setopt(h, CURLOPT_ERRORBUFFER, g->error);
+    if (curl_init_status != CURLE_OK) goto libcurl_init_fail;
+    curl_init_status = curl_easy_setopt(h, CURLOPT_ENCODING, "");
+    if (curl_init_status != CURLE_OK) goto libcurl_init_fail;
 
-	return h;
+    return h;
 
 libcurl_init_fail:
-	i_printf(MSG_LibcurlNoInit);
-	if (h)
-		curl_easy_cleanup(h);
-	return 0;
+    i_printf(MSG_LibcurlNoInit);
+    if (h) curl_easy_cleanup(h);
+    return 0;
 }
 
 void curl_netrc(CURL *h)
@@ -3656,15 +3645,32 @@ int transferPoll(int timeout, int *transfers)
 {
     struct curl_waitfd curl_stdin_fd = {0, CURL_WAIT_POLLIN, 0};
     struct pollfd poll_stdin_fd = {0, POLLIN, 0};
-    int transfering_handles;
-    if (curlActive) {
-        // the curl docs have perform run first so do that
-        if (curl_multi_perform(global_multi_handle, &transfering_handles) != CURLM_OK) return -2;
-        if (transfers) *transfers = transfering_handles;
-        if (curl_multi_poll(
-            global_multi_handle, &curl_stdin_fd, 1, timeout, NULL
-        ) != CURLM_OK) return -1;
-        return !!curl_stdin_fd.revents;
+    int transfering_handles, i;
+
+    if (!curlActive) return poll(&poll_stdin_fd, 1, timeout);
+// the curl docs have perform run first so do that
+    if (curl_multi_perform(global_multi_handle, &transfering_handles) != CURLM_OK) return -2;
+    if (transfers) *transfers = transfering_handles;
+// We need to check for completed transfers and handle them
+// Use httpConnect as the other side of this mechanism
+// Ensure we return to the user eventually
+    for (i = 0; i < 10; ++i) {
+        struct CURLMsg *m;
+        int msgs;
+        struct i_get *g;
+        m = curl_multi_info_read(global_multi_handle, &msgs);
+        if (!m) break;
+        if (m->msg == CURLMSG_DONE) { // only message type as of 8.14.1
+            CURL *h = m->easy_handle;
+            curl_easy_getinfo(h, CURLINFO_PRIVATE, (char **)&g);
+            g->state = TRANSFER_STATE_COMPLETE;
+            g->curl_code = m->data.result;
+            (*g->cb)(g);
+        }
     }
-    return poll(&poll_stdin_fd, 1, timeout);
+
+    if (curl_multi_poll(
+        global_multi_handle, &curl_stdin_fd, 1, timeout, NULL
+    ) != CURLM_OK) return -1;
+    return !!curl_stdin_fd.revents;
 }
