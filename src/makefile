@@ -165,6 +165,9 @@ js_hello_quick : js_hello_quick.c stringfile.o msg-strings.o ebrc.o format.o
 js0: js0.c
 	$(CC) $(quickjs_cflags) js0.c $(quickjs_libs) -lm -o js0
 
+jssov: jssov.c
+	$(CC) $(quickjs_cflags) jssov.c $(quickjs_libs) -lm -o jssov
+
 hello: js_hello_quick js0
 
 .PHONY: all clean install install-docs install-plugins install-edbrowse
