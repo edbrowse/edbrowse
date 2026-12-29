@@ -7109,6 +7109,11 @@ swpv("postMessage", function (message,target_origin, transfer) {
     if (target_origin == locstring || target_origin == "*") {
         const me = {};
         let w = my$win();
+        // A blank frame has the origin of its parent, and the script that
+        // runs with one of its objects, an xhr perhaps, came from there.
+        while((!w.location.protocol || w.location.protocol == "about:") &&
+        w.parent && w.parent !== w)
+            w = w.parent;
         let l = w.location;
         me.origin = l.protocol + "//" + l.hostname;
         me.data = window.structuredClone(message);
