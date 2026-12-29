@@ -4117,7 +4117,7 @@ These are considerably modified for our purposes.
 this.MessagePort = /** @class */ (function () {
 function MessagePort() {
     const w = my$win();
-    this.onmessage = null;
+    this.onmessage$2 = null;
     this.onmessageerror = null;
     this.otherPort = null;
     this.onmessage$$queue = [];
@@ -4127,6 +4127,12 @@ function MessagePort() {
 }
 const p = MessagePort.prototype;
 p.nodeName = "PORT";
+// Setting onmessage starts the port, per the standard; start() is only
+// needed with addEventListener.
+Object.defineProperty(p, "onmessage", {
+    get: function() { return this.onmessage$2; },
+    set: function(f) { this.onmessage$2 = f; this.eb$pause = false; },
+    configurable: true});
 p.onmessage$$running = onmessage$$running;
 p.receive$message = function (msg) {
     // structured clone when posting messages to avoid reference issues
