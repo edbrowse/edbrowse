@@ -7991,6 +7991,9 @@ a page cannot see or replace the helpers.
             for (const k of Object.getOwnPropertyNames(window)) names.add(k);
             for (const k of names) {
                 if (k in sample) continue;
+                // Not the handlers of the page, nor its lists of listeners:
+                // the worker would answer to the messages of the window.
+                if (k.match(/^on/)) continue;
                 const hide = hidden.has(k);
                 if (!hide) direct[k] = true;
                 odp(tp, k, {
