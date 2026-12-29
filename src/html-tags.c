@@ -12,7 +12,6 @@ which we must then import into the edbrowse tree of tags.
 
 #include "eb.h"
 
-#include <pthread.h>
 #include <signal.h>
 
 // This makes a lot of output; maybe it should go to a file like debug css does

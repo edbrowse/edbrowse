@@ -2105,12 +2105,11 @@ struct CENTRY {
 
 static struct CENTRY *entries;
 static int numentries;
-static pthread_mutex_t inside_mex;
+
 
 void setupEdbrowseCache(void)
 {
 	int fh;
-	pthread_mutex_init(&inside_mex, NULL);
 	if (control_fh >= 0) {
 // this should never happen
 		close(control_fh);
@@ -2339,7 +2338,6 @@ static bool setLock(void)
 	if (!cacheSize)
 		return false;
 
-	pthread_mutex_lock(&inside_mex);
 top:
 	time(&now_t);
 
@@ -2354,20 +2352,16 @@ top:
 				if (control_fh < 0) {
 // got the lock but couldn't open the database
 					unlink(cacheLock);
-					pthread_mutex_unlock(&inside_mex);
 					return false;
 				}
 			}
 			if (!readControl()) {
 				unlink(cacheLock);
-				pthread_mutex_unlock(&inside_mex);
 				return false;
 			}
-			pthread_mutex_unlock(&inside_mex);
 			return true;
 		}
 		if (errno != EEXIST) {
-			pthread_mutex_unlock(&inside_mex);
 			return false;
 		}
 		USLEEP(100000);
@@ -2381,7 +2375,6 @@ top:
 			goto top;
 	}
 
-	pthread_mutex_unlock(&inside_mex);
 	return false;
 }
 

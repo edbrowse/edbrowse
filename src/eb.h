@@ -233,6 +233,7 @@ struct i_get {
     CURLcode curl_code; // the curl code from the associated easy handle
     void (*cb)(struct i_get *g);
     char creds[MAXUSERPASS * 2 + 2]; /* creds abr. for credentials */
+    bool success;
 };
 
 struct MACCOUNT { // email account, pop3 or imap

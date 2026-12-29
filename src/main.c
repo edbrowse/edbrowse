@@ -72,7 +72,6 @@ put a ! at the beginning of the alias name.
 *********************************************************************/
 
 static void *inputForever(void *ptr);
-static pthread_t foreground_thread;
 static void finishBrowse(void)
 {
 	Tag *t;
@@ -125,7 +124,6 @@ static void catchSig(int n)
 {
 	time_t now;
 	int d;
-	pthread_t t1 = foreground_thread, t2;
 	intFlag = true;
         (void) n; // unused but required in the prototype
 // If we were reading from a file, or socket, this signal should
@@ -151,20 +149,10 @@ static void catchSig(int n)
 		printf("%d\n", d);
 		return;
 	}
-// Let's do something drastic here; start a new thread and exit the current one.
+// Let's do something drastic here; simply finish browsing
 	i_puts(MSG_IntForce);
 	finishBrowse();
-	if (pthread_equal(t1, pthread_self())) {
-		if (pthread_create(&t2, NULL, inputForever, NULL))
-			return;	// didn't work
-		pthread_exit(NULL);
-	} else {
-// When would this ever happen? Maybe downloading another js file in background.
-		pthread_kill(t1, SIGINT);
-// We recaught SIGINT on the current thread, so this really does kill the
-// forground thread. But then what happens when this download finishes?
-// Nobody is running inputForever(). I don't know.
-	}
+        return;
 }
 
 void setDataSource(char *v)
@@ -887,7 +875,6 @@ create in the old location to avoid surprises */
 static void *inputForever(void *ptr)
 {
         (void) ptr; // unused
-	foreground_thread = pthread_self();
 	printPrompt();
 	while (true) {
 		pst p = inputLine(false);
