@@ -7565,8 +7565,9 @@ return a;
 }
 
 swpc("ra$step", 0)
-swpv("requestAnimationFrame", function() {
-// This absolutely doesn't do anything. What is edbrowse suppose to do with animation?
+swpv("requestAnimationFrame", function(f) {
+// There is nothing to animate, but scripts wait for the callback.
+if(typeof f == "function") setTimeout(() => f(performance.now()), 50);
 return ++ra$step;
 })
 
