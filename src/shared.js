@@ -679,7 +679,13 @@ function dispatchEvent(e)
         // eventPhase always has to be 2 for target
         const save_phase = e.eventPhase;
         if(istarget) e.eventPhase = 2;
-        let r = f(e);
+        // An exception in one listener is reported, and the others still run.
+        let r;
+        try {
+            r = f(e);
+        } catch(err) {
+            alert3(`${hd} for ${e.type} threw ${err}\n${err && err.stack || ""}`);
+        }
         e.eventPhase = save_phase;
         // Events added by listeners ignore return values these days
         if (inline) {
@@ -4119,7 +4125,7 @@ These are considerably modified for our purposes.
 this.MessagePort = /** @class */ (function () {
 function MessagePort() {
     const w = my$win();
-    this.onmessage = null;
+    this.onmessage$2 = null;
     this.onmessageerror = null;
     this.otherPort = null;
     this.onmessage$$queue = [];
@@ -4129,6 +4135,12 @@ function MessagePort() {
 }
 const p = MessagePort.prototype;
 p.nodeName = "PORT";
+// Setting onmessage starts the port, per the standard; start() is only
+// needed with addEventListener.
+Object.defineProperty(p, "onmessage", {
+    get: function() { return this.onmessage$2; },
+    set: function(f) { this.onmessage$2 = f; this.eb$pause = false; },
+    configurable: true});
 p.onmessage$$running = onmessage$$running;
 p.receive$message = function (msg) {
     // structured clone when posting messages to avoid reference issues

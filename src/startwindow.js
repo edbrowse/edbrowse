@@ -6106,6 +6106,13 @@ class XMLHttpRequest extends EventTarget
         else {
             this.status = 0;
             this.statusText = "network error";
+            // tell the script that the request failed
+            let e = new Event;
+            e.initEvent("readystatechange", true, true);
+            this.dispatchEvent(e);
+            e = new Event;
+            e.initEvent("error", true, true);
+            this.dispatchEvent(e);
         }
     }
 
@@ -7288,6 +7295,7 @@ swp("eb$fetch", function(XHR, input, init)
         if (
             init &&
             typeof init == "object" &&
+            init.headers &&
             !(init.headers instanceof Headers)
         ) {
             h = new Headers;
@@ -7569,8 +7577,9 @@ return a;
 }
 
 swpc("ra$step", 0)
-swpv("requestAnimationFrame", function() {
-// This absolutely doesn't do anything. What is edbrowse suppose to do with animation?
+swpv("requestAnimationFrame", function(f) {
+// There is nothing to animate, but scripts wait for the callback.
+if(typeof f == "function") setTimeout(() => f(performance.now()), 50);
 return ++ra$step;
 })
 
@@ -8046,6 +8055,9 @@ a page cannot see or replace the helpers.
             for (const k of Object.getOwnPropertyNames(window)) names.add(k);
             for (const k of names) {
                 if (k in sample) continue;
+                // Not the handlers of the page, nor its lists of listeners:
+                // the worker would answer to the messages of the window.
+                if (k.match(/^on/)) continue;
                 const hide = hidden.has(k);
                 if (!hide) direct[k] = true;
                 odp(tp, k, {
