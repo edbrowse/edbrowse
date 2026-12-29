@@ -910,7 +910,6 @@ bool httpConnect(struct i_get *g)
     bool proceed_unauthenticated = false;
     bool post_request = false;
     bool head_request = false;
-    bool local2 = hlocal;
     uchar sxfirst = 0;
     int n;
 
@@ -1207,7 +1206,7 @@ http_transfer_running:
 
 perform:
     g->is_http = g->cacheable = true;
-    if (local2) {
+    if (hlocal) {
         g->buffer = initString(&g->length);
         g->headers = initString(&g->headers_len);
         g->code = 200;
@@ -1227,7 +1226,7 @@ perform:
     }
 http_transfer_complete:
     curlret = g->curl_code;
-    if (!local2) scan_http_headers(g, false);
+    if (!hlocal) scan_http_headers(g, false);
     if (g->down_state == 6) {
 // Header has indicated a plugin by content type or protocol or suffix.
         eb_curl_handle_cleanup(h);
@@ -1351,7 +1350,7 @@ Don't forget to free it in i_get_free().
         goto perform;
     }
 // get http code
-    if(!local2)
+    if(!hlocal)
         curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &g->code);
     if (curlret != CURLE_OK)
         goto curl_fail;
@@ -1467,7 +1466,7 @@ Don't forget to free it in i_get_free().
                 goto curl_fail;
             }
             if (fetchCache
-                (g->urlcopy, g->etag, g->modtime, local2,
+                (g->urlcopy, g->etag, g->modtime, hlocal,
                  &cacheData, &cacheDataLen)) {
                 nzFree(g->buffer);
                 g->buffer = cacheData;
