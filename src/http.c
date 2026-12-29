@@ -1548,10 +1548,8 @@ static int tsn; // thread sequence number
 
 static void httpConnectBack2Cb(struct i_get *g);
 static void httpConnectBack3Cb(struct i_get *g);
-bool httpConnectBack1(struct i_get *g0)
+bool httpConnectBack1(struct i_get *g)
 {
-    struct i_get *g = allocMem(sizeof(struct i_get));
-    *g = *g0; // structure copy
     struct BG_JOB *job;
     bool rc;
     g->down_force = 1;
