@@ -679,7 +679,13 @@ function dispatchEvent(e)
         // eventPhase always has to be 2 for target
         const save_phase = e.eventPhase;
         if(istarget) e.eventPhase = 2;
-        let r = f(e);
+        // An exception in one listener is reported, and the others still run.
+        let r;
+        try {
+            r = f(e);
+        } catch(err) {
+            alert3(`${hd} for ${e.type} threw ${err}\n${err && err.stack || ""}`);
+        }
         e.eventPhase = save_phase;
         // Events added by listeners ignore return values these days
         if (inline) {
