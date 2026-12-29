@@ -6094,6 +6094,13 @@ class XMLHttpRequest extends EventTarget
         else {
             this.status = 0;
             this.statusText = "network error";
+            // tell the script that the request failed
+            let e = new Event;
+            e.initEvent("readystatechange", true, true);
+            this.dispatchEvent(e);
+            e = new Event;
+            e.initEvent("error", true, true);
+            this.dispatchEvent(e);
         }
     }
 

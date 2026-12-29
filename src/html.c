@@ -4471,6 +4471,12 @@ static void runTimer0(struct jsTimer *jt, const Frame *save_cf)
                         i_printf((t->action == TAG_SCRIPT ? MSG_GetJS : MSG_GetXHR),
                              t->href, t->hcode);
                     t->step = 6;
+// tell the xhr object that the request failed, so it can fire onerror
+                    if (t->action != TAG_SCRIPT) {
+                        set_property_string_t(t, "$entire", "0\r\n\r\n0\r\n\r\n\r\n\r\n");
+                        nzFree0(t->value);
+                        run_function_bool_t(t, "parseResponse");
+                    }
                 } else {
                     if (t->action == TAG_SCRIPT) {
                         set_property_string_t(t, "text", t->value);
