@@ -913,7 +913,6 @@ bool httpConnect(struct i_get *g)
     uchar sxfirst = 0;
     int n;
 
-    redirect_count = 0;
     if (!getProtHostURL(url, prot, host)) {
 // only the foreground http thread uses setError,
 // the traditional /bin/ed error system.
@@ -934,7 +933,8 @@ bool httpConnect(struct i_get *g)
         char *f;
         urlSanitize(g, 0);
 mimestream:
-        redirect_count = 0;
+        g->redirects = 0;
+        if (g->foreground) redirect_count = 0;
 // don't have to fetch the data, the program can handle it.
         nzFree0(g->buffer);
         g->code = 200;
@@ -1184,10 +1184,9 @@ mimestream:
 
 http_transfer_running:
 
-
-
+    if (g->foreground) redirect_count = g->redirects;
 // recheck the url after a redirect
-    if (redirect_count && g->pg_ok &&
+    if (g->redirects && g->pg_ok &&
         (cf->mt = mt = findMimeByURL(g->urlcopy, &sxfirst)) &&
         !(mt->from_file | mt->down_url) &&
         !(mt->outtype && g->playonly)) {
@@ -1383,7 +1382,7 @@ Don't forget to free it in i_get_free().
             /* Redirected, but we don't know where to go. */
             i_printf(MSG_RedirectNoURL, g->code);
             transfer_status = true;
-        } else if (redirect_count >= 10) {
+        } else if (g->redirects >= 10) {
             i_puts(MSG_RedirectMany);
             transfer_status = true;
             nzFree(redir);
@@ -1425,7 +1424,7 @@ Don't forget to free it in i_get_free().
             g->down_state = 0;
             g->code = 0;
             reset_header_state(g);
-            ++redirect_count;
+            ++g->redirects;
             debugPrint(2, "redirect %s", g->urlcopy);
             goto perform;
         }
@@ -1478,7 +1477,7 @@ Don't forget to free it in i_get_free().
 * now doing GET rather than HEAD. */
                 curl_easy_setopt(h, CURLOPT_NOBODY, 0l);
                 head_request = false;
-                --redirect_count;
+                --g->redirects;
                 goto perform;
             }
         } else {
