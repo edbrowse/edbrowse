@@ -7587,6 +7587,49 @@ swp("TextEncoder", mw$.TextEncoder)
 swp("TextDecoder", mw$.TextDecoder)
 swp("MessagePort", mw$.MessagePort)
 swp("MessageChannel", mw$.MessageChannel)
+
+/*********************************************************************
+Placeholders for the streams api, which we have not implemented.
+Some gatekeepers, cloudflare among them, look at ReadableStream.prototype
+and its friends without ever making a stream; with no class at all,
+the script blows up and the page goes nowhere.
+The classes and their methods are here, so that such a script can go on.
+Any attempt to make or use a stream throws an error, and says so at db3,
+so we know which sites need the real thing.
+*********************************************************************/
+{
+    const spec = {
+        ReadableStream: ["cancel", "getReader", "pipeThrough", "pipeTo", "tee", "values"],
+        WritableStream: ["abort", "close", "getWriter"],
+        TransformStream: [],
+        ReadableStreamDefaultReader: ["read", "releaseLock", "cancel"],
+        ReadableStreamBYOBReader: ["read", "releaseLock", "cancel"],
+        ReadableStreamDefaultController: ["close", "enqueue", "error"],
+        ReadableByteStreamController: ["close", "enqueue", "error"],
+        WritableStreamDefaultWriter: ["abort", "close", "releaseLock", "write"],
+        WritableStreamDefaultController: ["error"],
+        TransformStreamDefaultController: ["enqueue", "error", "terminate"],
+        ByteLengthQueuingStrategy: [],
+        CountQueuingStrategy: [],
+        TextEncoderStream: [],
+        TextDecoderStream: [],
+        CompressionStream: [],
+        DecompressionStream: [],
+    };
+    const fail = (what) => {
+        alert3("streams not implemented: " + what);
+        throw new TypeError(what + " is not implemented");
+    };
+    for (const name in spec) {
+        // computed keys, so that each class and method has its proper name
+        const c = ({[name]: class {
+            constructor() { fail("new " + name); }
+        }})[name];
+        for (const m of spec[name])
+            c.prototype[m] = ({[m]() { fail(name + "." + m); }})[m];
+        swc(c);
+    }
+}
 swp("mp$registry", []) // MessagePort registry
 swpc("URLSearchParams", mw$.URLSearchParams);
 
