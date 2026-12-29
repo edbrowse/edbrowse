@@ -1710,6 +1710,19 @@ I don't know if owner changes over for indirect rooting. Probably. */
                 c.attributes[i].ownerDocument = d;
     }
 
+    // A frame with nothing to fetch still fires load, once it is in the
+    // document. We don't expand it; scripts just wait for the event.
+    for(let c of (s.nodeName == "IFRAME" ? [s].concat(list) : list)) {
+        if(c.nodeName != "IFRAME" || c.eb$blankload) continue;
+        const src = c.getAttribute("src");
+        if(src && src != "about:blank") continue;
+        Object.defineProperty(c, "eb$blankload", {value:true});
+        w2.setTimeout(function() {
+            const e = new w2.Event("load");
+            c.dispatchEvent(e);
+        }, 0);
+    }
+
     const inbrowse = (d.readyState != "complete");
     const save_current = d.currentScript;
 
