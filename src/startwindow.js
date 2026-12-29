@@ -7288,6 +7288,7 @@ swp("eb$fetch", function(XHR, input, init)
         if (
             init &&
             typeof init == "object" &&
+            init.headers &&
             !(init.headers instanceof Headers)
         ) {
             h = new Headers;
