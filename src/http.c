@@ -1206,7 +1206,8 @@ http_transfer_running:
 
 perform:
     g->is_http = g->cacheable = true;
-    if (hlocal) {
+    g->local = hlocal; // avoid race if we're in the background
+    if (g->local) {
         g->buffer = initString(&g->length);
         g->headers = initString(&g->headers_len);
         g->code = 200;
@@ -1226,7 +1227,7 @@ perform:
     }
 http_transfer_complete:
     curlret = g->curl_code;
-    if (!hlocal) scan_http_headers(g, false);
+    if (!g->local) scan_http_headers(g, false);
     if (g->down_state == 6) {
 // Header has indicated a plugin by content type or protocol or suffix.
         eb_curl_handle_cleanup(h);
@@ -1350,7 +1351,7 @@ Don't forget to free it in i_get_free().
         goto perform;
     }
 // get http code
-    if(!hlocal)
+    if(!g->local)
         curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &g->code);
     if (curlret != CURLE_OK)
         goto curl_fail;
@@ -1466,7 +1467,7 @@ Don't forget to free it in i_get_free().
                 goto curl_fail;
             }
             if (fetchCache
-                (g->urlcopy, g->etag, g->modtime, hlocal,
+                (g->urlcopy, g->etag, g->modtime, g->local,
                  &cacheData, &cacheDataLen)) {
                 nzFree(g->buffer);
                 g->buffer = cacheData;

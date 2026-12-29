@@ -234,6 +234,7 @@ struct i_get {
     void (*cb)(struct i_get *g);
     char creds[MAXUSERPASS * 2 + 2]; /* creds abr. for credentials */
     bool success;
+    bool local; // true if cache only
 };
 
 struct MACCOUNT { // email account, pop3 or imap
