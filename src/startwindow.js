@@ -1065,6 +1065,13 @@ getRootNode(o)
     return t1;
 }
 
+// Is this node in the document, even by way of a shadow root?
+// Turnstile removes its widget if the wrapper is not connected.
+get isConnected()
+{
+    return this.getRootNode({composed:true}).nodeName == "#document";
+}
+
 }
 swdc(Node);
 
@@ -3730,6 +3737,7 @@ class ShadowRoot extends HTMLElement
         const tp = this.prototype;
         tp.getElementById = mw$.getElementById
     }
+    get host() { return this.eb$shadowNode; }
 
     // to build css structures within the shadowRoot
     cssGather1() { mw$.cssGather(this); }
@@ -5065,6 +5073,10 @@ class URL
         this.rebuild();
     }
     get host() { return this.host$val; }
+    // no setter, origin is read only
+    get origin() {
+        return this.protocol$val ? this.protocol$val + "//" + this.host$val : "null";
+    }
     set host(v) {
         this.host$val = v;
         if(v.match(/:/)) {

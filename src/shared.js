@@ -959,6 +959,7 @@ if(nt == 3 && !(mask&NodeFilter.SHOW_TEXT)) alive = false;
 if(nt == 1 && !(mask&NodeFilter.SHOW_ELEMENT)) alive = false;
 if(nt == 11 && !(mask&NodeFilter.SHOW_DOCUMENT_FRAGMENT)) alive = false;
 if(nt == 8 && !(mask&NodeFilter.SHOW_COMMENT)) alive = false;
+if(nt == 10 && !(mask&NodeFilter.SHOW_DOCUMENT_TYPE)) alive = false;
 if(alive)
 o.list[j++] = o.list[i];
 }
@@ -1008,6 +1009,7 @@ if(nt == 3 && !(mask&NodeFilter.SHOW_TEXT)) alive = false;
 if(nt == 1 && !(mask&NodeFilter.SHOW_ELEMENT)) alive = false;
 if(nt == 11 && !(mask&NodeFilter.SHOW_DOCUMENT_FRAGMENT)) alive = false;
 if(nt == 8 && !(mask&NodeFilter.SHOW_COMMENT)) alive = false;
+if(nt == 10 && !(mask&NodeFilter.SHOW_DOCUMENT_TYPE)) alive = false;
 if(alive)
 o.list[j++] = o.list[i];
 }
