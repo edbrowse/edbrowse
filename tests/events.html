@@ -1,0 +1,146 @@
+<head></head><body>
+<p id=show>start</p>
+<div id=open></div>
+<div id=closed></div>
+<input type=checkbox id=plain>
+<script>
+try {
+msg = "ok";
+b = document.body;
+
+// an event made by a script
+e = new Event("snork");
+if(e.isTrusted !== false) msg += "|script event is trusted";
+if(e.composed !== false) msg += "|event composed by default";
+if(e.composedPath().length) msg += "|path before dispatch";
+b.dispatchEvent(e);
+if(e.composedPath().length) msg += "|path after dispatch";
+e = new Event("snork", {bubbles:true, composed:true, cancelable:true});
+if(!e.composed || !e.bubbles || !e.cancelable) msg += "|event options";
+
+// the mouse and pointer classes and their defaults
+e = new MouseEvent("click");
+if(!(e instanceof Event)) msg += "|mouse event is not an event";
+if(e.clientX !== 0 || e.clientY !== 0 || e.screenX !== 0 || e.screenY !== 0)
+msg += "|mouse default position";
+if(e.pageX !== 0 || e.x !== 0 || e.offsetY !== 0) msg += "|mouse derived position";
+if(e.button !== 0 || e.buttons !== 0 || e.detail !== 0) msg += "|mouse default buttons";
+if(e.altKey !== false || e.ctrlKey !== false || e.shiftKey !== false || e.metaKey !== false)
+msg += "|mouse default keys";
+if(e.relatedTarget !== null) msg += "|mouse relatedTarget";
+if(e.getModifierState("Shift") !== false) msg += "|mouse modifier state";
+e = new MouseEvent("click", {clientX:7, clientY:9, button:2, shiftKey:true, detail:3});
+if(e.clientX != 7 || e.clientY != 9 || e.x != 7 || e.y != 9) msg += "|mouse position options";
+if(e.button != 2 || e.detail != 3 || !e.shiftKey) msg += "|mouse button options";
+if(!e.getModifierState("Shift") || e.getModifierState("Alt")) msg += "|mouse modifier options";
+e = new PointerEvent("pointerdown");
+if(!(e instanceof MouseEvent)) msg += "|pointer event is not a mouse event";
+if(e.pointerId !== 0 || e.width !== 1 || e.height !== 1 || e.pressure !== 0)
+msg += "|pointer defaults";
+if(e.tiltX !== 0 || e.tiltY !== 0 || e.twist !== 0 || e.tangentialPressure !== 0)
+msg += "|pointer tilt defaults";
+if(e.pointerType !== "" || e.isPrimary !== false) msg += "|pointer type defaults";
+e = new PointerEvent("pointerdown", {pointerId:4, pointerType:"pen", isPrimary:true, pressure:0.5, clientX:3});
+if(e.pointerId != 4 || e.pointerType != "pen" || !e.isPrimary || e.pressure != 0.5 || e.clientX != 3)
+msg += "|pointer options";
+
+// a click outside of any shadow tree
+plain = document.getElementById("plain");
+h = "";
+plain.addEventListener("click", e => {
+h += "p" + e.eventPhase;
+if(e.constructor.name != "PointerEvent") msg += `|click is ${e.constructor.name}`;
+if(!(e instanceof MouseEvent)) msg += "|click is not a mouse event";
+if(e.isTrusted) msg += "|click() is trusted";
+if(!e.composed || !e.bubbles) msg += "|click does not bubble or compose";
+if(e.target != plain || e.srcElement != plain || e.currentTarget != plain) msg += "|click targets";
+if(e.pointerId != -1 || e.detail != 0) msg += `|click pointerId ${e.pointerId} detail ${e.detail}`;
+cp = e.composedPath();
+if(cp[0] != plain || cp[1] != b || cp[cp.length-2] != document || cp[cp.length-1] != window)
+msg += "|click path";
+});
+bodyclick = e => { h += "b" + e.eventPhase; };
+b.addEventListener("click", bodyclick);
+plain.click();
+if(h != "p2b3") msg += `|plain click trail ${h}`;
+b.removeEventListener("click", bodyclick);
+if(!plain.checked) msg += "|click did not check the box";
+
+// now through a shadow root, open and closed
+// The document hears from both trees, so it listens just once.
+docclick = e => {
+h += "d" + e.eventPhase;
+if(e.currentTarget != document) msg += `|${mode} currentTarget at d`;
+if(e.target != host || e.srcElement != host) msg += `|${mode} target at d`;
+cp = e.composedPath();
+if(mode == "closed" && cp[0] != host) msg += "|closed path at d";
+if(mode == "open" && (cp[0] != inp || cp[2] != sr || cp[3] != host)) msg += "|open path at d";
+};
+document.addEventListener("click", docclick);
+document.addEventListener("snork", e => { h += "d"; });
+for(mode of ["open", "closed"]) {
+host = document.getElementById(mode);
+sr = host.attachShadow({mode:mode});
+if(sr.host != host) msg += `|${mode} host`;
+sr.innerHTML = "<label><input type=checkbox></label>";
+lab = sr.firstChild;
+inp = lab.firstChild;
+h = "";
+track = (n, c) => n.addEventListener("click", e => {
+h += c + e.eventPhase;
+if(e.currentTarget != n) msg += `|${mode} currentTarget at ${c}`;
+// inside the tree the box is the target, outside it is the host
+want = (c == "h") ? host : inp;
+if(e.target != want) msg += `|${mode} target at ${c}`;
+if(e.srcElement != want) msg += `|${mode} srcElement at ${c}`;
+cp = e.composedPath();
+// a closed tree is hidden from those outside
+if(mode == "closed" && c == "h") {
+if(cp[0] != host) msg += `|closed path at ${c} starts ${cp[0] && cp[0].nodeName}`;
+} else {
+if(cp[0] != inp || cp[1] != lab || cp[2] != sr || cp[3] != host)
+msg += `|${mode} path at ${c}`;
+}
+});
+track(inp, "i"); track(lab, "l"); track(sr, "s"); track(host, "h");
+inp.click();
+if(h != "i2l3s3h2d3") msg += `|${mode} click trail ${h}`;
+if(!inp.checked) msg += `|${mode} click did not check the box`;
+
+// an event that is not composed stays inside
+h = "";
+for(const [n, c] of [[inp,"i"], [sr,"s"], [host,"h"]])
+n.addEventListener("snork", e => { h += c; });
+inp.dispatchEvent(new Event("snork", {bubbles:true}));
+if(h != "is") msg += `|${mode} uncomposed trail ${h}`;
+h = "";
+inp.dispatchEvent(new Event("snork", {bubbles:true, composed:true}));
+if(h != "ishd") msg += `|${mode} composed trail ${h}`;
+// and one that does not bubble still reaches the host, as a target
+h = "";
+inp.dispatchEvent(new Event("snork", {bubbles:false, composed:true}));
+if(h != "ih") msg += `|${mode} composed no bubble trail ${h}`;
+
+// the point api is on both
+if(typeof sr.elementFromPoint != "function" || typeof sr.elementsFromPoint != "function")
+msg += `|${mode} shadow root has no elementFromPoint`;
+}
+document.removeEventListener("click", docclick);
+
+// the window has a size
+if(typeof innerWidth != "number" || typeof innerHeight != "number") msg += "|no inner size";
+if(typeof outerWidth != "number" || typeof outerHeight != "number") msg += "|no outer size";
+// a point outside of the window has nothing under it
+if(document.elementFromPoint(-1, -1) !== null) msg += "|element at -1,-1";
+if(document.elementsFromPoint(-1, -1).length) msg += "|elements at -1,-1";
+if(document.elementFromPoint(innerWidth + 10, 0) !== null) msg += "|element beyond the window";
+// and one inside it has something, we can't say more than that
+e = document.elementFromPoint(1, 1);
+if(!e || e.nodeType != 1) msg += "|nothing at 1,1";
+a = document.elementsFromPoint(1, 1);
+if(!a.length || a[a.length-1] != document.documentElement) msg += "|elements at 1,1";
+
+show.innerHTML = msg;
+} catch(e) { show.innerHTML = "blowup " + e + "<br>" + e.stack.replace(/\n/g, "<br>"); }
+</script>
+</body>
