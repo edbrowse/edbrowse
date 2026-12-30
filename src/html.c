@@ -1029,7 +1029,8 @@ or to 6, failed. */
 			memset(&g, 0, sizeof(g));
 			g.thisfile = f->fileName;
 			g.uriEncoded = true;
-			g.url = realsource;
+			g.foreground = true;
+                        g.url = realsource;
 			if (!httpConnect(&g)) {
 				if (debugLevel >= 3)
 					i_printf(is_js ? MSG_GetJS2 : MSG_GetCSS2);

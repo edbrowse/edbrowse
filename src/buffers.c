@@ -1940,10 +1940,10 @@ uchar prebrowse, const Tag *gotag)
 		struct i_get g;
 		memset(&g, 0, sizeof(g));
 		g.gotag = (Tag *)gotag;
+                g.foreground = true;
 		if (newwin)
 			g.down_ok = true;
 		if (fromframe <= 1) {
-			g.foreground = true;
 			g.pg_ok = pluginsOn;
 		}
 		if (g.pg_ok && fromframe == 1)
