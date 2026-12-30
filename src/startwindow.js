@@ -5384,6 +5384,7 @@ class Event
         odp(this, "stop$propagating$immediate", {value: false, writable: true});
     }
 
+    get srcElement() { return this.target; }
     preventDefault() { if(this.cancelable) this.defaultPrevented = true; }
     // the nodes this event passes through, target first
     composedPath() { return this.eb$path ? Array.from(this.eb$path) : []; }
@@ -5435,17 +5436,60 @@ class MouseEvent extends Event
     constructor(etype, options)
     {
         super(etype, options);
+        // These are the defaults in the standard. A click that edbrowse
+        // makes has no position, like a click from the keyboard.
         setEventOptions(this, options, {
             altKey: false,
             ctrlKey: false,
             shiftKey: false,
-            metaKey: false
+            metaKey: false,
+            detail: 0,
+            screenX: 0, screenY: 0,
+            clientX: 0, clientY: 0,
+            movementX: 0, movementY: 0,
+            button: 0, buttons: 0,
+            relatedTarget: null
         });
     }
 
+    get pageX() { return this.clientX; }
+    get pageY() { return this.clientY; }
+    get x() { return this.clientX; }
+    get y() { return this.clientY; }
+    get offsetX() { return 0; }
+    get offsetY() { return 0; }
+    get layerX() { return 0; }
+    get layerY() { return 0; }
+    get which() { return this.button + 1; }
+    getModifierState(k)
+    {
+        return !!({Alt: this.altKey, Control: this.ctrlKey,
+            Shift: this.shiftKey, Meta: this.metaKey})[k];
+    }
     initMouseEvent(...args) { this.initEvent(...args); }
 }
 swdc(MouseEvent);
+
+class PointerEvent extends MouseEvent
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        setEventOptions(this, options, {
+            pointerId: 0,
+            width: 1, height: 1,
+            pressure: 0, tangentialPressure: 0,
+            tiltX: 0, tiltY: 0, twist: 0,
+            altitudeAngle: Math.PI / 2, azimuthAngle: 0,
+            pointerType: "",
+            isPrimary: false
+        });
+    }
+
+    getCoalescedEvents() { return []; }
+    getPredictedEvents() { return []; }
+}
+swdc(PointerEvent);
 
 class KeyboardEvent extends Event
 {

@@ -1066,7 +1066,13 @@ static JSValue create_event(JSContext *cx, JSValueConst parent, const char *evna
 	const char *evname1 = evname;
 	if (evname[0] == 'o' && evname[1] == 'n')
 		evname1 += 2;
-	e = instantiate(cx, parent, 0, "Event");
+// A click is a pointer event, even when no pointer made it.
+	if (stringEqual(evname1, "click"))
+		e = instantiate(cx, parent, 0, "PointerEvent");
+	else if (stringEqual(evname1, "dblclick"))
+		e = instantiate(cx, parent, 0, "MouseEvent");
+	else
+		e = instantiate(cx, parent, 0, "Event");
 	set_property_string(cx, e, "type", evname1);
 // This event comes from edbrowse, not from a script.
 	set_property_bool(cx, e, "isTrusted", true);
@@ -1075,6 +1081,9 @@ static JSValue create_event(JSContext *cx, JSValueConst parent, const char *evna
 	stringEqual(evname1, "input") || stringEqual(evname1, "focus") ||
 	stringEqual(evname1, "blur"))
 		set_property_bool(cx, e, "composed", true);
+// A click without a pointer has this id.
+	if (stringEqual(evname1, "click"))
+		set_property_number(cx, e, "pointerId", -1);
 	return e;
 }
 
