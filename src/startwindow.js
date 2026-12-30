@@ -7091,6 +7091,9 @@ Range.registry = new FinalizationRegistry(t => {
 
 swp("onmessage$$queue", []);
 swpv("postMessage", function (message,target_origin, transfer) {
+    // A script may call this with no arguments, to see that it throws.
+    if(!arguments.length)
+        throw new TypeError("postMessage requires at least 1 argument");
     let locstring = `${window.location.protocol}//${window.location.hostname}:${window.location.port}`;
     if(!window.location.port)
         locstring += window.mw$.setDefaultPort(window.location.protocol);
@@ -7106,6 +7109,8 @@ swpv("postMessage", function (message,target_origin, transfer) {
         let standard_port = window.mw$.setDefaultPort(target_protocol);
         target_origin += ":" + standard_port;
     }
+    // message could be undefined or null, that is allowed
+    const mlen = typeof message == "string" ? message.length : 0;
     if (target_origin == locstring || target_origin == "*") {
         const me = {};
         let w = my$win();
@@ -7125,12 +7130,12 @@ swpv("postMessage", function (message,target_origin, transfer) {
                 if(transfer[i].eb$ctx) transfer[i].eb$ctx = window.eb$ctx;
         }
         window.onmessage$$queue.push(me);
-        alert3("posting message of length " + message.length + " to window context " + window.eb$ctx + " ↑" +
-            (message.length >= 200 ? "long" : message)
+        alert3("posting message of length " + mlen + " to window context " + window.eb$ctx + " ↑" +
+            (mlen >= 200 ? "long" : message)
             + "↑");
     } else {
         alert3("postMessage mismatch " + locstring + " | " + target_origin + " carrying ↑" +
-            (message.length >= 200 ? "long" : message)
+            (mlen >= 200 ? "long" : message)
             + "↑");
     }
 })
