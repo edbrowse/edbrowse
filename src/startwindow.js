@@ -2331,6 +2331,8 @@ class DocType extends HTMLElement
     }
 }
 swdc(DocType);
+// its name in the standard
+swp("DocumentType", DocType);
 
 // <html>
 class HTMLHtmlElement extends HTMLElement
@@ -5467,7 +5469,18 @@ class HashChangeEvent extends Event
 }
 swdc(HashChangeEvent);
 
-class MouseEvent extends Event
+class UIEvent extends Event
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        setEventOptions(this, options, {detail: 0});
+        this.view = options && options.view ? options.view : null;
+    }
+}
+swdc(UIEvent);
+
+class MouseEvent extends UIEvent
 {
     constructor(etype, options)
     {
@@ -5479,7 +5492,6 @@ class MouseEvent extends Event
             ctrlKey: false,
             shiftKey: false,
             metaKey: false,
-            detail: 0,
             screenX: 0, screenY: 0,
             clientX: 0, clientY: 0,
             movementX: 0, movementY: 0,
@@ -5527,11 +5539,99 @@ class PointerEvent extends MouseEvent
 }
 swdc(PointerEvent);
 
-class KeyboardEvent extends Event
+class KeyboardEvent extends UIEvent
 {
-    constructor(t,o) { super(t,o); }
+    constructor(etype, options)
+    {
+        super(etype, options);
+        setEventOptions(this, options, {
+            key: "", code: "",
+            location: 0,
+            repeat: false, isComposing: false,
+            altKey: false, ctrlKey: false, shiftKey: false, metaKey: false,
+            keyCode: 0, charCode: 0, which: 0
+        });
+    }
+    getModifierState(k)
+    {
+        return !!({Alt: this.altKey, Control: this.ctrlKey,
+            Shift: this.shiftKey, Meta: this.metaKey})[k];
+    }
 }
 swdc(KeyboardEvent);
+
+class FocusEvent extends UIEvent
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        this.relatedTarget = options && options.relatedTarget ? options.relatedTarget : null;
+    }
+}
+swdc(FocusEvent);
+
+class InputEvent extends UIEvent
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        setEventOptions(this, options, {inputType: "", isComposing: false});
+        this.data = options && typeof options.data == "string" ? options.data : null;
+    }
+}
+swdc(InputEvent);
+
+class WheelEvent extends MouseEvent
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        setEventOptions(this, options, {
+            deltaX: 0, deltaY: 0, deltaZ: 0, deltaMode: 0
+        });
+    }
+}
+swdc(WheelEvent);
+
+class MessageEvent extends Event
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        const o = options || {};
+        this.data = "data" in o ? o.data : null;
+        this.origin = "origin" in o ? String(o.origin) : "";
+        this.lastEventId = "lastEventId" in o ? String(o.lastEventId) : "";
+        this.source = o.source || null;
+        this.ports = o.ports || [];
+    }
+}
+swdc(MessageEvent);
+
+class ErrorEvent extends Event
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        setEventOptions(this, options, {
+            message: "", filename: "", lineno: 0, colno: 0
+        });
+        this.error = options ? options.error : undefined;
+    }
+}
+swdc(ErrorEvent);
+
+class ProgressEvent extends Event
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        setEventOptions(this, options, {
+            lengthComputable: false, loaded: 0, total: 0
+        });
+    }
+}
+swdc(ProgressEvent);
 
 class PromiseRejectionEvent extends Event
 {

@@ -44,6 +44,48 @@ e = new PointerEvent("pointerdown", {pointerId:4, pointerType:"pen", isPrimary:t
 if(e.pointerId != 4 || e.pointerType != "pen" || !e.isPrimary || e.pressure != 0.5 || e.clientX != 3)
 msg += "|pointer options";
 
+// the other event classes, each with its defaults and options
+e = new UIEvent("snork");
+if(e.detail !== 0 || e.view !== null) msg += "|ui defaults";
+if(!(new MouseEvent("click") instanceof UIEvent)) msg += "|mouse event is not a ui event";
+e = new KeyboardEvent("keydown");
+if(!(e instanceof UIEvent)) msg += "|keyboard event is not a ui event";
+if(e.key !== "" || e.code !== "" || e.location !== 0 || e.repeat !== false || e.isComposing !== false)
+msg += "|keyboard defaults";
+if(e.ctrlKey !== false || e.keyCode !== 0 || e.which !== 0 || e.charCode !== 0) msg += "|keyboard key defaults";
+e = new KeyboardEvent("keydown", {key:"a", code:"KeyA", ctrlKey:true, repeat:true, keyCode:65, bubbles:true});
+if(e.key != "a" || e.code != "KeyA" || !e.ctrlKey || !e.repeat || e.keyCode != 65 || !e.bubbles)
+msg += "|keyboard options";
+if(!e.getModifierState("Control") || e.getModifierState("Shift")) msg += "|keyboard modifier state";
+e = new FocusEvent("focus", {relatedTarget:b});
+if(!(e instanceof UIEvent) || e.relatedTarget != b) msg += "|focus event";
+if(new FocusEvent("blur").relatedTarget !== null) msg += "|focus default";
+e = new InputEvent("input");
+if(!(e instanceof UIEvent) || e.data !== null || e.inputType !== "" || e.isComposing !== false)
+msg += "|input defaults";
+e = new InputEvent("input", {data:"x", inputType:"insertText"});
+if(e.data != "x" || e.inputType != "insertText") msg += "|input options";
+e = new WheelEvent("wheel", {deltaY:3, clientX:2});
+if(!(e instanceof MouseEvent) || e.deltaY != 3 || e.deltaX !== 0 || e.deltaMode !== 0 || e.clientX != 2)
+msg += "|wheel event";
+e = new MessageEvent("message");
+if(e.data !== null || e.origin !== "" || e.lastEventId !== "" || e.source !== null || e.ports.length)
+msg += "|message defaults";
+e = new MessageEvent("message", {data:{a:1}, origin:"https://example.com"});
+if(e.data.a != 1 || e.origin != "https://example.com") msg += "|message options";
+e = new MessageEvent("message", {data:"text"});
+if(e.data != "text") msg += "|message string data";
+e = new ErrorEvent("error");
+if(e.message !== "" || e.filename !== "" || e.lineno !== 0 || e.colno !== 0) msg += "|error defaults";
+e = new ErrorEvent("error", {message:"bad", lineno:7, error:b});
+if(e.message != "bad" || e.lineno != 7 || e.error != b) msg += "|error options";
+e = new ProgressEvent("progress");
+if(e.lengthComputable !== false || e.loaded !== 0 || e.total !== 0) msg += "|progress defaults";
+e = new ProgressEvent("progress", {lengthComputable:true, loaded:5, total:9});
+if(!e.lengthComputable || e.loaded != 5 || e.total != 9) msg += "|progress options";
+if(typeof DocumentType != "function") msg += "|no DocumentType";
+if(document.doctype && !(document.doctype instanceof DocumentType)) msg += "|doctype is not a DocumentType";
+
 // a click outside of any shadow tree
 plain = document.getElementById("plain");
 h = "";
