@@ -5963,6 +5963,7 @@ class XMLHttpRequest extends EventTarget
     {
         if (user || password) alert3("xml user and password ignored");
         this.readyState$2 = 1;
+        this.aborted = false;
         this.async = (async === false)? false: true;
         this.method = method || "GET";
         alert3("xhr " + (this.async ? "async " : "") + "open " + this.method + " " + url);
@@ -6118,9 +6119,30 @@ class XMLHttpRequest extends EventTarget
         if (this.$entire != "async") this.parseResponse();
     }
 
+    // The fetch in the background cannot be stopped, so it runs on,
+    // and what it brings back is ignored.
+    abort()
+    {
+        const inflight = this.$entire === "async" && !this.aborted;
+        this.aborted = true;
+        this.status = 0;
+        this.statusText = "";
+        if (inflight) {
+            this.readyState$2 = 4;
+            for (const t of ["readystatechange", "abort", "loadend"]) {
+                const e = new Event;
+                e.initEvent(t, true, true);
+                this.dispatchEvent(e);
+            }
+        }
+        // opened and not yet sent stays opened
+        if (this.readyState$2 == 4) this.readyState$2 = 0;
+    }
+
     // parse the returned data
     parseResponse()
     {
+        if (this.aborted) return;
         // $entire holds success, http code, url, headers and body,
         // separated by blank lines; see nat_fetchHTTP and httpConnectBack3.
         // Cut off the four leading fields one by one, and keep the rest as
@@ -8235,22 +8257,61 @@ var x = {policyName: pn};
 for (var i in po) { x[i] = po[i]}
 return x;
 }
-swp("AbortSignal", function(){})
-AbortSignal.prototype = new EventTarget;
-AbortSignal.prototype.aborted = false;
-AbortSignal.prototype.reason = 0;
-AbortSignal.prototype.throwIfAborted = eb$voidfunction;
-AbortSignal.abort = function(){ var c = new AbortSignal(); c.aborted = true; return c; }
-AbortSignal.timeout = function(ms){ var c = new AbortSignal();
-// this is suppose to abort after a timeout period but I don't know how to do that
-if(typeof ms == "number") alert3("abort after " + ms + "ms not implemented");
-return c; }
+;(function() {
+// Abort the signal s, once, and tell those who are listening.
+function eb$signalAbort(s, reason)
+{
+    if(s.aborted) return;
+    if(reason === undefined)
+        reason = new DOMException("signal is aborted without reason", "AbortError");
+    odp(s, "aborted", {value: true, enumerable: true, configurable: true});
+    odp(s, "reason", {value: reason, enumerable: true, configurable: true});
+    s.dispatchEvent(new Event("abort", {bubbles: false, cancelable: false}));
+}
 
-swp("AbortController", function(){})
-odp(AbortController.prototype, "signal",
-{get:function(){return new AbortSignal}});
-AbortController.prototype.abort = function(){
-alert3("abort dom request not implemented"); }
+class AbortSignal extends EventTarget
+{
+    constructor()
+    {
+        super();
+        odp(this, "aborted", {value: false, enumerable: true, configurable: true});
+        odp(this, "reason", {value: undefined, enumerable: true, configurable: true});
+        this.onabort = null;
+    }
+    throwIfAborted() { if(this.aborted) throw this.reason; }
+    static abort(reason)
+    {
+        const s = new AbortSignal;
+        eb$signalAbort(s, reason);
+        return s;
+    }
+    static timeout(ms)
+    {
+        const s = new AbortSignal;
+        setTimeout(() => eb$signalAbort(s,
+            new DOMException("signal timed out", "TimeoutError")), ms);
+        return s;
+    }
+    // aborted when any of these signals is aborted
+    static any(list)
+    {
+        const s = new AbortSignal;
+        for(const x of list) {
+            if(x.aborted) { eb$signalAbort(s, x.reason); break; }
+            x.addEventListener("abort", () => eb$signalAbort(s, x.reason));
+        }
+        return s;
+    }
+}
+swdc(AbortSignal);
+
+class AbortController
+{
+    constructor() { odp(this, "signal", {value: new AbortSignal, enumerable: true}); }
+    abort(reason) { eb$signalAbort(this.signal, reason); }
+}
+swdc(AbortController);
+})();
 
 swpc("IntersectionObserverEntry", function(){})
 swpc("IntersectionObserver", function(callback, o){

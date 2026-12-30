@@ -1,0 +1,88 @@
+<head></head><body>
+<p id=show>start</p>
+<script>
+try {
+msg = "ok";
+function done() { document.getElementById("show").innerHTML = msg; }
+
+c = new AbortController;
+s = c.signal;
+if(!(s instanceof AbortSignal)) msg += "|signal is not an AbortSignal";
+if(!(s instanceof EventTarget)) msg += "|signal is not an EventTarget";
+if(c.signal !== s) msg += "|signal changes";
+if(s.aborted !== false || s.reason !== undefined) msg += "|signal starts aborted";
+if(s.onabort !== null) msg += "|onabort not null";
+try { s.throwIfAborted(); } catch(e) { msg += "|throwIfAborted threw early"; }
+h = "";
+s.onabort = e => { h += "o"; if(e.type != "abort" || e.target != s) msg += "|abort event"; };
+s.addEventListener("abort", e => { h += "l"; if(!s.aborted) msg += "|not aborted in listener"; });
+c.abort();
+if(h != "ol") msg += `|abort trail ${h}`;
+if(!s.aborted) msg += "|not aborted";
+if(!(s.reason instanceof DOMException) || s.reason.name != "AbortError") msg += "|default reason";
+c.abort("again");
+if(h != "ol") msg += `|abort ran twice ${h}`;
+if(s.reason == "again") msg += "|reason changed";
+try { s.throwIfAborted(); msg += "|throwIfAborted did not throw"; }
+catch(e) { if(e !== s.reason) msg += "|throwIfAborted threw something else"; }
+
+// a reason of our own
+c = new AbortController;
+c.abort("because");
+if(c.signal.reason !== "because") msg += "|own reason";
+
+// the static makers
+s = AbortSignal.abort();
+if(!s.aborted || s.reason.name != "AbortError") msg += "|AbortSignal.abort";
+s = AbortSignal.abort(7);
+if(s.reason !== 7) msg += "|AbortSignal.abort reason";
+c1 = new AbortController; c2 = new AbortController;
+s = AbortSignal.any([c1.signal, c2.signal]);
+if(s.aborted) msg += "|any starts aborted";
+h = "";
+s.addEventListener("abort", () => { h += "a"; });
+c2.abort("two");
+if(!s.aborted || s.reason !== "two" || h != "a") msg += "|any did not follow";
+c1.abort("one");
+if(s.reason !== "two" || h != "a") msg += "|any followed twice";
+if(!AbortSignal.any([AbortSignal.abort(3)]).aborted) msg += "|any of aborted";
+
+// an xhr can be aborted before it is sent, and that is quiet
+x = new XMLHttpRequest;
+h = "";
+x.onreadystatechange = () => { h += x.readyState; };
+x.onabort = () => { h += "a"; };
+x.open("GET", "abort.html");
+x.abort();
+if(x.readyState !== 1 || h != "1") msg += `|xhr abort ${x.readyState} ${h}`;
+
+// fetch with a signal that is already aborted
+fetched = "";
+fetch("abort.html", {signal: AbortSignal.abort()}).then(
+() => { fetched = "resolved"; }, e => { fetched = e.name; });
+
+// postMessage with the options object, and the message arrives
+got = "";
+window.addEventListener("message", e => { got += e.data; });
+postMessage("a", {targetOrigin: "*"});
+postMessage("b", "*");
+
+// timeout comes later, and then we are done
+s = AbortSignal.timeout(20);
+if(s.aborted) msg += "|timeout aborted at once";
+s.addEventListener("abort", () => {
+if(s.reason.name != "TimeoutError") msg += `|timeout reason ${s.reason.name}`;
+// the messages may take a while
+tries = 0;
+check = () => {
+if(got == "ab" || ++tries == 40) {
+if(got != "ab") msg += `|messages ${got}`;
+if(fetched != "AbortError") msg += `|aborted fetch ${fetched}`;
+done();
+} else setTimeout(check, 50);
+};
+check();
+});
+} catch(e) { msg = "blowup " + e + "<br>" + e.stack.replace(/\n/g, "<br>"); done(); }
+</script>
+</body>
