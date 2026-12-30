@@ -749,6 +749,11 @@ function dispatchEvent(e)
         for (t = this; t; t = t.parentNode) {
             pathway.push(t);
             retarget.set(t, outer_target);
+            // Remember what the user activated, for elementFromPoint().
+            if (e.isTrusted && e.type == "click" &&
+            (t.nodeType == 9 || t.eb$shadowNode))
+                Object.defineProperty(t, "eb$pointed",
+                {value: outer_target, writable: true, configurable: true});
             // A shadow root has no parent. A composed event goes on to the
             // host and up from there, any other event stops here.
             if (t.eb$shadowNode && !t.parentNode) {

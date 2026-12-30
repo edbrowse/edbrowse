@@ -3730,12 +3730,36 @@ class HTMLObjectElement extends HTMLElement
 }
 swdc(HTMLObjectElement);
 
+/* Which element is at this point? edbrowse has no layout, and cannot say.
+The one thing it knows is the element that the user last activated,
+so that is the answer, if there is one, else the body, which covers the page. */
+function elementsFromPoint(x, y)
+{
+    const a = [];
+    if (!(x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight))
+        return a;
+    let t = this.eb$pointed;
+    if (!t || !t.isConnected) t = this.nodeType == 9 ? this.body : null;
+    for (; t && t.nodeType == 1 && !t.eb$shadowNode; t = t.parentNode)
+        a.push(t);
+    return a;
+}
+function elementFromPoint(x, y)
+{
+    const a = elementsFromPoint.call(this, x, y);
+    return a.length ? a[0] : null;
+}
+Document.prototype.elementFromPoint = elementFromPoint;
+Document.prototype.elementsFromPoint = elementsFromPoint;
+
 class ShadowRoot extends HTMLElement
 {
     constructor() { super(); this.styleSheets = []; }
     static {
         const tp = this.prototype;
         tp.getElementById = mw$.getElementById
+        tp.elementFromPoint = elementFromPoint;
+        tp.elementsFromPoint = elementsFromPoint;
     }
     get host() { return this.eb$shadowNode; }
 
@@ -6379,6 +6403,10 @@ sdp("open", function() { return this })
  * Better to have something than nothing at all. */
 swp("height", 768)
 swp("width", 1024)
+swpv("innerHeight", 768)
+swpv("innerWidth", 1024)
+swpv("outerHeight", 768)
+swpv("outerWidth", 1024)
 swpv("pageXOffset", 0)
 swpv("scrollX", 0)
 swpv("pageYOffset", 0)
