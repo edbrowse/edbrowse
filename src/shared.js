@@ -645,6 +645,10 @@ function dispatchEvent(e)
     e.eventPhase = 0;
     e.target = this;
     const pathway = [];
+    // What a node sees as the target; this changes when an event leaves a
+    // shadow tree, then the host is the target.
+    const retarget = new Map;
+    let outer_target = this;
     // When handlers fire, or there are issues, print those at db3.
     // If we are simply tracking through the dispatch algorithm, then db4.
     let dbg3 = () => undefined;
@@ -652,6 +656,7 @@ function dispatchEvent(e)
 
     const runEventHandler = (n, h, inline=false) => {
         e.currentTarget = n;
+        e.target = retarget.get(n) ?? outer_target;
         const istarget = n == e.target;
         // handler info for debug
         const hd = inline ? "inline handler" : `handler ${h.ehsn}`;
@@ -740,8 +745,19 @@ function dispatchEvent(e)
     // build the path from target up to window
     if (this.nodeType !== undefined) {
         let t;
+        let shadow_stop = false;
         for (t = this; t; t = t.parentNode) {
             pathway.push(t);
+            retarget.set(t, outer_target);
+            // A shadow root has no parent. A composed event goes on to the
+            // host and up from there, any other event stops here.
+            if (t.eb$shadowNode && !t.parentNode) {
+                if (!e.composed) { shadow_stop = true; break; }
+                t = outer_target = t.eb$shadowNode;
+                pathway.push(t);
+                retarget.set(t, t);
+                continue;
+            }
             // don't go past document
             if (t.nodeType == 9) break;
             // or through a frame and up into a higher frame
@@ -772,7 +788,9 @@ function dispatchEvent(e)
         handler is or might be. There is no parent so we stop here.
         Even if there was a parent we should still stop here, as above.
         In this case it is not document and there is no defaultView. */
-        if (t.nodeType == 1) // must be a frame
+        if (shadow_stop) // nothing above the shadow root
+            ;
+        else if (t.nodeType == 1) // must be a frame
             pathway.push(t);
         else // must be the document
             pathway.push(t.defaultView);
@@ -780,6 +798,8 @@ function dispatchEvent(e)
         // no node type so assume it's a window or similar, just a target
         pathway.push(this);
     }
+    // for composedPath()
+    e.eb$path = pathway;
     const our_eval = (pathway[pathway.length-1].eval?
         pathway[pathway.length-1].eval :
         my$win().eval);

@@ -5365,7 +5365,10 @@ class Event
         if (typeof etype === "string")
             odp(this, "type", {value: etype, enumerable: true});
 
-        setEventOptions(this, options, {bubbles: true, cancelable: true});
+        setEventOptions(this, options, {bubbles: true, cancelable: true,
+            composed: false});
+        // Only an event that edbrowse makes, from the user's action, is trusted.
+        this.isTrusted = false;
         // in the edbrowse world, we have to say yes to capture,
         // just as we have to say yes to bubble.
         odp(this, "eb$captures", {value: true, writable: true});
@@ -5376,11 +5379,14 @@ class Event
         this.target = null;
         this.eventPhase = 0;
         odp(this, "eb$dispatched", {value: false, writable: true});
+        odp(this, "eb$path", {value: null, writable: true});
         odp(this, "stop$propagating", {value: false, writable: true});
         odp(this, "stop$propagating$immediate", {value: false, writable: true});
     }
 
     preventDefault() { if(this.cancelable) this.defaultPrevented = true; }
+    // the nodes this event passes through, target first
+    composedPath() { return this.eb$path ? Array.from(this.eb$path) : []; }
     stopPropagation() { this.stop$propagating = true; }
     stopImmediatePropagation() { this.stop$propagating$immediate = true; }
 

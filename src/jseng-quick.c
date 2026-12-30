@@ -1068,6 +1068,13 @@ static JSValue create_event(JSContext *cx, JSValueConst parent, const char *evna
 		evname1 += 2;
 	e = instantiate(cx, parent, 0, "Event");
 	set_property_string(cx, e, "type", evname1);
+// This event comes from edbrowse, not from a script.
+	set_property_bool(cx, e, "isTrusted", true);
+// These pass out of a shadow tree, change and submit and others do not.
+	if (stringEqual(evname1, "click") || stringEqual(evname1, "dblclick") ||
+	stringEqual(evname1, "input") || stringEqual(evname1, "focus") ||
+	stringEqual(evname1, "blur"))
+		set_property_bool(cx, e, "composed", true);
 	return e;
 }
 
