@@ -817,6 +817,11 @@ function dispatchEvent(e)
     This is target only, so bubbles and eb$captures are false.
     Still, handlers attached to script will run, in the prescribed order. */
 
+    // If the event does not capture or bubble, it still runs on its targets.
+    // That is the base node, and each shadow host that it passes through.
+    const targets = pathway.filter((n) => retarget.get(n) === n);
+    if (!targets.length) targets.push(pathway[0]);
+
     const states = [
         // Initial phase, nothing to do here
         () => true,
@@ -826,7 +831,7 @@ function dispatchEvent(e)
                 return pathway.slice(0).reverse().every(runHandlerArray);
             else {
                 dbg4("not capturing, base node only");
-                return runHandlerArray(pathway[0])
+                return targets.slice(0).reverse().every(runHandlerArray);
             }
         },
         // target phase
@@ -843,7 +848,7 @@ function dispatchEvent(e)
                 return pathway.slice(0).every(runHandlerArray);
             else {
                 dbg4("not bubbling, base node only");
-                return runHandlerArray(pathway[0])
+                return targets.every(runHandlerArray);
             }
         }
     ];
@@ -861,6 +866,7 @@ function dispatchEvent(e)
         was, or is to be, prevented
     */
     e.eventPhase = 4;
+    e.eb$path = null;
     dbg3(`return ${!e.defaultPrevented}`);
     e.eventPhase = 3; // put it back in case it matters
     return !e.defaultPrevented;

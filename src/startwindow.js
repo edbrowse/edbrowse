@@ -2253,7 +2253,8 @@ class HTMLElement extends Element
 
     click()
     {
-        if (!this.disabled) this.dispatchEvent(new MouseEvent("click"));
+        if (!this.disabled) this.dispatchEvent(new PointerEvent("click",
+            {bubbles: true, cancelable: true, composed: true, pointerId: -1}));
     }
 
 // helper functions for textContent
@@ -3162,7 +3163,8 @@ if this is a radio button. */
     {
         if (this.disabled) return;
         // dispatch the click event, as HTMLElement would have done.
-        let e = new MouseEvent("click");
+        let e = new PointerEvent("click",
+            {bubbles: true, cancelable: true, composed: true, pointerId: -1});
         if(!this.dispatchEvent(e)) return;
         // click handlers did not say no - let's continue.
         let nn = this.nodeName, t = this.type;
@@ -5411,7 +5413,17 @@ class Event
     get srcElement() { return this.target; }
     preventDefault() { if(this.cancelable) this.defaultPrevented = true; }
     // the nodes this event passes through, target first
-    composedPath() { return this.eb$path ? Array.from(this.eb$path) : []; }
+    composedPath()
+    {
+        const p = this.eb$path;
+        if (!p) return [];
+        // A closed shadow tree is hidden from the listeners outside of it.
+        const at = p.indexOf(this.currentTarget);
+        let start = 0;
+        for (let i = 0; i < at; ++i)
+            if (p[i].eb$shadowNode && p[i].mode == "closed") start = i + 1;
+        return p.slice(start);
+    }
     stopPropagation() { this.stop$propagating = true; }
     stopImmediatePropagation() { this.stop$propagating$immediate = true; }
 
