@@ -7196,6 +7196,12 @@ swpv("postMessage", function (message,target_origin, transfer) {
     // A script may call this with no arguments, to see that it throws.
     if(!arguments.length)
         throw new TypeError("postMessage requires at least 1 argument");
+    // The second argument can be an object: {targetOrigin, transfer}
+    if(target_origin && typeof target_origin == "object") {
+        transfer = target_origin.transfer;
+        target_origin = target_origin.targetOrigin;
+    }
+    if(target_origin != null) target_origin = String(target_origin);
     let locstring = `${window.location.protocol}//${window.location.hostname}:${window.location.port}`;
     if(!window.location.port)
         locstring += window.mw$.setDefaultPort(window.location.protocol);
