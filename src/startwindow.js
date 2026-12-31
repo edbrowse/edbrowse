@@ -7313,6 +7313,78 @@ Range.registry = new FinalizationRegistry(t => {
     if(!s1.size) delete t.range$set;
 });
 
+/* Turn the name of a module, as written in an import, into its url.
+base is the url of the module that is doing the import.
+This is called from C, eb_module_normalize() in jseng-quick.c.
+The import map, if there is one, is in <script type=importmap>, as json. */
+;(function() {
+const isurl = (n) => /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(n);
+const isrel = (n) => /^(\/|\.\/|\.\.\/)/.test(n);
+let map = null, mapcount = -1;
+function importMap()
+{
+    const scripts = [];
+    for(const t of document.getElementsByTagName("script"))
+        if(typeof t.type == "string" && t.type.toLowerCase() == "importmap")
+            scripts.push(t);
+    if(map && scripts.length == mapcount) return map;
+    map = {imports: {}, scopes: {}};
+    mapcount = scripts.length;
+    const docbase = window.eb$base;
+    const key = (k) => (isurl(k) || isrel(k)) ? resolveURL(docbase, k) : k;
+    const table = (from, to) => {
+        if(!from || typeof from != "object") return;
+        for(const k in from) {
+            const k2 = key(k);
+            // the first map to mention a name wins
+            if(k2 in to || typeof from[k] != "string") continue;
+            to[k2] = resolveURL(docbase, from[k]);
+        }
+    };
+    for(const t of scripts) {
+        let j;
+        try { j = JSON.parse(t.text); } catch(e) {
+            alert3("import map is not json: " + e);
+            continue;
+        }
+        if(!j || typeof j != "object") continue;
+        table(j.imports, map.imports);
+        if(j.scopes && typeof j.scopes == "object")
+            for(const sc in j.scopes) {
+                const sc2 = resolveURL(docbase, sc);
+                if(!map.scopes[sc2]) map.scopes[sc2] = {};
+                table(j.scopes[sc], map.scopes[sc2]);
+            }
+    }
+    return map;
+}
+// an exact match, or the longest prefix that ends in slash
+function lookup(table, name)
+{
+    if(typeof table[name] == "string") return table[name];
+    let best = null;
+    for(const k in table)
+        if(k.endsWith("/") && name.startsWith(k) &&
+        (!best || k.length > best.length)) best = k;
+    return best ? table[best] + name.substring(best.length) : null;
+}
+swp("eb$resolveModule", function(base, name) {
+    // import() in an ordinary script, which is known by its file name only
+    if(!isurl(base) && isurl(window.eb$base)) base = window.eb$base;
+    const m = importMap();
+    const url = isurl(name) ? name : isrel(name) ? resolveURL(base, name) : null;
+    const want = url ?? name;
+    // the most specific scope that holds the importer comes first
+    const scopes = Object.keys(m.scopes).sort((a, b) => b.length - a.length);
+    for(const sc of scopes) {
+        if(base != sc && !(sc.endsWith("/") && base.startsWith(sc))) continue;
+        const r = lookup(m.scopes[sc], want);
+        if(r) return r;
+    }
+    return lookup(m.imports, want) ?? want;
+});
+})();
+
 swp("onmessage$$queue", []);
 swpv("postMessage", function (message,target_origin, transfer) {
     // A script may call this with no arguments, to see that it throws.

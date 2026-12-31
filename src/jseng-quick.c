@@ -970,6 +970,113 @@ static char *run_script(JSContext *cx, const char *s)
     return result;
 }
 
+/*********************************************************************
+Modules. A script of type module can import other modules, by name.
+quickjs asks us to turn that name into a url, and then to fetch it.
+The module's name, as quickjs knows it, is its url, and that is the base for
+whatever it imports in turn.
+Finding the url is done in javascript, eb$resolveModule() in startwindow.js,
+because that includes the import map, if the page has one.
+*********************************************************************/
+
+static char *eb_module_normalize(JSContext *cx, const char *base,
+const char *name, void *opaque)
+{
+	char *r = 0, *js;
+	JSValue g = JS_GetGlobalObject(cx);
+	JSValue f = JS_GetPropertyStr(cx, g, "eb$resolveModule");
+	(void) opaque;
+	if(JS_IsFunction(cx, f)) {
+		JSValue l[2], v;
+		l[0] = JS_NewString(cx, base);
+		l[1] = JS_NewString(cx, name);
+		v = JS_Call(cx, f, g, 2, l);
+		JS_Release(l[0]);
+		JS_Release(l[1]);
+		if(JS_IsString(v)) {
+			const char *z = JS_ToCString(cx, v);
+			if(z) r = cloneString(z);
+			JS_ReleaseString(z);
+		} else if(JS_IsException(v)) {
+// don't leave the exception pending, the fallback below will do
+			JS_Release(JS_GetException(cx));
+		}
+		JS_Release(v);
+	}
+	JS_Release(f);
+	JS_Release(g);
+	if(!r) r = resolveURL(base, name);
+	debugPrint(4, "module %s from %s is %s", name, base, r);
+	js = js_strdup(cx, r);
+	nzFree(r);
+	return js;
+}
+
+// import.meta.url is the url of the module
+static void set_module_url(JSContext *cx, JSValueConst fv, const char *url)
+{
+	JSModuleDef *m = JS_VALUE_GET_PTR(fv);
+	JSValue meta = JS_GetImportMeta(cx, m);
+	if(JS_IsObject(meta))
+		JS_DefinePropertyValueStr(cx, meta, "url", JS_NewString(cx, url),
+		JS_PROP_C_W_E);
+	JS_Release(meta);
+}
+
+static JSModuleDef *eb_module_loader(JSContext *cx, const char *name, void *opaque)
+{
+	char *buf = 0, *u8;
+	int len = 0;
+	JSValue fv;
+	JSModuleDef *m;
+	(void) opaque;
+	debugPrint(3, "module source %s", name);
+	if(isDataURI(name)) {
+		char *mediatype = 0;
+		if(!parseDataURI(name, &mediatype, &buf, &len)) buf = 0;
+		nzFree(mediatype);
+	} else if(isURL(name)) {
+		struct i_get g;
+		const char *prot = getProtURL(name);
+		if(prot && (!strcmp(prot, "http") || !strcmp(prot, "https"))) {
+			if (!curlActive) {
+				eb_curl_global_init();
+				cookiesFromJar();
+				setupEdbrowseCache();
+			}
+			memset(&g, 0, sizeof(g));
+			g.thisfile = cf->fileName;
+			g.uriEncoded = true;
+			g.url = name;
+			if(httpConnect(&g) && g.code == 200)
+				buf = g.buffer, len = g.length;
+			else
+				nzFree(g.buffer);
+			nzFree(g.cfn);
+			nzFree(g.referrer);
+		}
+	} else {
+		char *h = cloneString(name);
+		unpercentString(h);
+		if(!fileIntoMemory(h, &buf, &len, 0)) buf = 0;
+		nzFree(h);
+	}
+	if(!buf) {
+		JS_ThrowReferenceError(cx, "could not load module '%s'", name);
+		return NULL;
+	}
+	u8 = force_utf8(buf, len);
+	if(u8) nzFree(buf), buf = u8;
+	fv = JS_Eval(cx, buf, strlen(buf), name,
+	JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+	nzFree(buf);
+	if(JS_IsException(fv)) return NULL;
+	set_module_url(cx, fv, name);
+	m = JS_VALUE_GET_PTR(fv);
+	JS_Release(fv);
+	return m;
+}
+
 // execute script.text code; more efficient than the above.
 void jsRunData(const Tag *t, const char *filename, int lineno, bool is_module)
 {
@@ -1002,7 +1109,22 @@ void jsRunData(const Tag *t, const char *filename, int lineno, bool is_module)
         char *result = run_script(cx, s);
         nzFree(result);
     } else {
-        JSValue r = JS_Eval(cx, s, strlen(s),
+        JSValue r;
+        if (is_module) {
+// The name of a module is its url, so that its imports can be found.
+            const Frame *f = t->f0;
+            const char *base = f->hbase ? f->hbase : f->fileName;
+            char *url = (t->href && *t->href) ? resolveURL(base, t->href) :
+            cloneString(base ? base : "internal");
+            r = JS_Eval(cx, s, strlen(s), url,
+            JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+            if (!JS_IsException(r)) {
+                set_module_url(cx, r, url);
+                r = JS_EvalFunction(cx, r);
+            }
+            nzFree(url);
+        } else
+        r = JS_Eval(cx, s, strlen(s),
         (jsSourceFile ? jsSourceFile : "internal"), js_eval_flag);
         if (intFlag) i_puts(MSG_Interrupted);
         if(JS_IsException(r))
@@ -3417,6 +3539,7 @@ JSValue mwo; // master window object
 		fprintf(stderr, "Cannot create javascript runtime environment\n");
 		return;
 	}
+	JS_SetModuleLoaderFunc(jsrt, eb_module_normalize, eb_module_loader, NULL);
 // Different to our own leak tracking; this is quickjs-ng provided. Note it
 // dumps output regardless of debug level.
 #ifdef QJS_LEAK_CHECK
