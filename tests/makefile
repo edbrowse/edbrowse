@@ -2,6 +2,7 @@
 PROGRAM ?= ../src/edbrowse
 
 checks = abort.html blob.html classlist.html collection.html custom.html dataurl.html dynamic-form.html \
+	equalnode.html intl.html nomodule.html \
 	events.html fragment.html getelem.html intersection.html module.html \
 	multiline-attribute.html mutation.html \
 	performance-observer.html queryselector.html random.html range.html \
