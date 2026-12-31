@@ -1121,6 +1121,13 @@ void jsRunData(const Tag *t, const char *filename, int lineno, bool is_module)
             if (!JS_IsException(r)) {
                 set_module_url(cx, r, url);
                 r = JS_EvalFunction(cx, r);
+// A module returns a promise. If the module threw an error then the promise
+// is rejected, and nobody is listening, so we report the error here.
+                if (JS_PromiseState(cx, r) == JS_PROMISE_REJECTED) {
+                    JSValue reason = JS_PromiseResult(cx, r);
+                    JS_Release(r);
+                    r = JS_Throw(cx, reason);
+                }
             }
             nzFree(url);
         } else

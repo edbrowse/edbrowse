@@ -998,6 +998,35 @@ class Node extends EventTarget
 
     cloneNode(deep) { return mw$.cloneNodeHelper(this,deep, 0); }
 
+    isSameNode(z) { return this === z; }
+
+// Same type, name, value, attributes in any order, and equal children.
+    isEqualNode(z)
+    {
+        if(!z || typeof z != "object") return false;
+        if(this === z) return true;
+        if(this.nodeType != z.nodeType || this.nodeName != z.nodeName) return false;
+        if(this.nodeType == 1) {
+            const a1 = this.attributes, a2 = z.attributes;
+            const l1 = a1 ? a1.length : 0, l2 = a2 ? a2.length : 0;
+            if(l1 != l2) return false;
+            for(let i = 0; i < l1; ++i) {
+                const name = a1[i].name;
+                if(!z.hasAttribute(name) || z.getAttribute(name) !== a1[i].value) return false;
+            }
+        } else if(this.nodeType == 10) {
+            if(this.name != z.name || this.publicId != z.publicId || this.systemId != z.systemId) return false;
+        } else if(this.nodeType != 9 && this.nodeType != 11) {
+            if(this.nodeValue !== z.nodeValue) return false;
+        }
+        const c1 = this.childNodes, c2 = z.childNodes;
+        const n1 = c1 ? c1.length : 0, n2 = c2 ? c2.length : 0;
+        if(n1 != n2) return false;
+        for(let i = 0; i < n1; ++i)
+            if(!c1[i].isEqualNode(c2[i])) return false;
+        return true;
+    }
+
 // Static function to find the common ancestor of two nodes.
     static commonAncestor(y, z, result)
     {
@@ -2196,13 +2225,13 @@ class HTMLElement extends Element
 
     get nodeValue()
     {
-        return this.nodeType == 3 ? this.data :
+        return (this.nodeType == 3 || this.nodeType == 8) ? this.data :
         this.nodeType == 4 ? this.text : null;
     }
 
     set nodeValue(h)
     {
-        if(this.nodeType == 3) this.data = h;
+        if(this.nodeType == 3 || this.nodeType == 8) this.data = h;
         if (this.nodeType == 4) this.text = h ;
     }
 
@@ -3029,6 +3058,8 @@ class HTMLScriptElement extends HTMLElement
 
     get defer() { return this.hasAttribute("defer"); }
     set defer(v) { if(v === false) this.removeAttribute("defer"); else this.setAttribute("defer", ""); }
+    get noModule() { return this.hasAttribute("nomodule"); }
+    set noModule(v) { if(v) this.setAttribute("nomodule", ""); else this.removeAttribute("nomodule"); }
     get async() { return this.hasAttribute("async"); }
     set async(v) { if(v === false) this.removeAttribute("async"); else this.setAttribute("async", ""); }
 
@@ -7561,12 +7592,13 @@ MediaQueryList.prototype.nodeName = "MediaQueryList";
 MediaQueryList.prototype.addListener = function(f) { this.addEventListener("mediaChange", f, false); };
 MediaQueryList.prototype.removeListener = function(f) { this.removeEventListener("mediaChange", f, false); };
 
-swpv("matchMedia", function(s) {
+// Pages wrap matchMedia, so it has to be changeable, as it is in a browser.
+odp(window, "matchMedia", {value: function(s) {
 var q = new MediaQueryList;
 q.media = s;
 q.matches = eb$media(s);
 return q;
-})
+}, enumerable:true, writable:true, configurable:true});
 
 
 sdp("implementation", {
