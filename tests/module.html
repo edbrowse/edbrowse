@@ -18,6 +18,18 @@ import {a, viaRel, meta as ameta} from "bare";
 import {c, bumped} from "pkg/c.js";
 import d, {scoped, up, fromRoot, meta as dmeta} from "./modules/sub/d.js";
 import * as bmod from "./modules/b.js";
+
+/* in edbrowse, this test runs from a website, and also using local files.
+Thus it is part of runtests -l, for the local files,
+tests that do not require the internet.
+However, under chrome, this module test has to be on a website.
+Example: cp -r module.html modules edbrowse-origin-directory
+Then within edbrowse, write the url:
+http://www.edbrowse.org/module.html
+<chromeline
+headless chrome says ok, and confirms we are doing the right thing.
+Thereafter it is enough to test under edbrowse, which can be done locally. */
+
 let msg = "ok";
 try {
 if(a != "a") msg += "|bare name through the map";
