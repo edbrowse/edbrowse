@@ -6214,6 +6214,37 @@ class XMLHttpRequest extends EventTarget
         if (typeof data != "string")
             alert3(`payload data has improper type ${typeof data}`);
 
+        // A data: url holds its own response; nothing goes to the network.
+        // URL.createObjectURL() makes such a url, so this covers blobs too.
+        const dm = urlcopy.match(/^data:([^,]*),(.*)$/is);
+        if (dm) {
+            let entire = "0\r\n\r\n0\r\n\r\n\r\n\r\n";
+            try {
+                let type = dm[1], body = decodeURIComponent(dm[2].replace(/#.*/s, ""));
+                if (type.match(/;\s*base64$/i)) {
+                    type = type.replace(/;\s*base64$/i, "");
+                    body = new TextDecoder().decode(
+                        Uint8Array.fromBase64(body.replace(/\s/g, "")));
+                }
+                type ||= "text/plain;charset=US-ASCII";
+                entire = `1\r\n\r\n200\r\n\r\n${urlcopy}\r\n\r\nContent-Type: ${type}\r\n\r\n${body}`;
+            } catch(e) {
+                alert3("bad data url " + e);
+            }
+            if (!this.async) {
+                this.$entire = entire;
+                this.parseResponse();
+                return;
+            }
+            this.$entire = "async";
+            setTimeout(() => {
+                if (this.aborted) return;
+                this.$entire = entire;
+                this.parseResponse();
+            }, 0);
+            return;
+        }
+
         this.$entire = eb$fetchHTTP.call(
             this, urlcopy, this.method, headerstring, data, pd);
         if (this.$entire != "async") this.parseResponse();
@@ -6598,6 +6629,9 @@ navigator.vendor = "Karl Dahlke";
 navigator.javaEnabled = eb$falsefunction;
 navigator.taintEnabled = eb$falsefunction;
 navigator.cookieEnabled = true;
+// language is set at startup by edbrowse, and it is the only one we have
+odp(navigator, "languages", {enumerable: true,
+get() { return Object.freeze([this.language]); }});
 navigator.onLine = true;
 navigator.mimeTypes = [];
 navigator.plugins = [];
@@ -7884,6 +7918,12 @@ return ++ra$step;
 })
 
 swpv("cancelAnimationFrame", eb$voidfunction)
+
+// We are idle once the current script is done, so this is a short timer.
+swpv("requestIdleCallback", function(f) {
+return setTimeout(() => f({didTimeout: false, timeRemaining: () => 50}), 1);
+})
+swpv("cancelIdleCallback", function(id) { clearTimeout(id); })
 
 // link in the blob code
 swp("Blob", mw$.Blob)
