@@ -1,0 +1,51 @@
+<head></head><body>
+<p id=show>start</p>
+<div id=a class=x title=t>hi <b>there</b><!-- note --></div>
+<div id=a title=t class=x>hi <b>there</b><!-- note --></div>
+<script>
+try {
+msg = "ok";
+d = document.getElementsByTagName("div");
+a = d[0], b = d[1];
+if(typeof a.isEqualNode != "function") msg += "|no isEqualNode";
+if(!a.isSameNode(a) || a.isSameNode(b)) msg += "|isSameNode";
+if(!a.isEqualNode(a)) msg += "|not equal to itself";
+if(!a.isEqualNode(b)) msg += "|attributes in another order";
+if(a.isEqualNode(null)) msg += "|equal to null";
+if(a.lastChild.nodeValue != " note ") msg += "|comment nodeValue";
+c = a.cloneNode(true);
+if(!a.isEqualNode(c) || !c.isEqualNode(a)) msg += "|deep clone";
+if(a.isEqualNode(a.cloneNode(false))) msg += "|shallow clone";
+c.setAttribute("title", "u");
+if(a.isEqualNode(c)) msg += "|attribute value";
+c.setAttribute("title", "t");
+c.setAttribute("lang", "en");
+if(a.isEqualNode(c) || c.isEqualNode(a)) msg += "|extra attribute";
+c.removeAttribute("lang");
+if(!a.isEqualNode(c)) msg += "|attribute removed";
+c.firstChild.nodeValue = "ho ";
+if(a.isEqualNode(c)) msg += "|text";
+c.firstChild.nodeValue = "hi ";
+c.lastChild.nodeValue = " other ";
+if(a.isEqualNode(c)) msg += "|comment";
+c.lastChild.nodeValue = " note ";
+c.appendChild(document.createElement("i"));
+if(a.isEqualNode(c)) msg += "|extra child";
+c.removeChild(c.lastChild);
+if(!a.isEqualNode(c)) msg += "|child removed";
+s = document.createElement("span");
+if(a.isEqualNode(s) || s.isEqualNode(a)) msg += "|other tag";
+if(!s.isEqualNode(document.createElement("span"))) msg += "|empty elements";
+t1 = document.createTextNode("x"), t2 = document.createTextNode("x");
+if(!t1.isEqualNode(t2)) msg += "|text nodes";
+if(t1.isEqualNode(document.createComment("x"))) msg += "|text and comment";
+f1 = document.createDocumentFragment(), f2 = document.createDocumentFragment();
+f1.appendChild(t1), f2.appendChild(t2);
+if(!f1.isEqualNode(f2)) msg += "|fragments";
+f2.appendChild(document.createElement("i"));
+if(f1.isEqualNode(f2)) msg += "|fragments differ";
+if(!document.isEqualNode(document)) msg += "|document";
+} catch(e) { msg += "|blowup " + e; }
+document.getElementById("show").innerHTML = msg;
+</script>
+</body>

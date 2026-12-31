@@ -1,0 +1,20 @@
+<head></head><body>
+<p id=show>start</p>
+<script>
+try {
+msg = "ok";
+for(c of [Intl.NumberFormat, Intl.DateTimeFormat]) {
+if(typeof c.supportedLocalesOf != "function") { msg += "|no supportedLocalesOf"; continue; }
+r = c.supportedLocalesOf("en-US");
+if(!Array.isArray(r) || r.length != 1 || r[0] != "en-US") msg += "|one locale " + r;
+r = c.supportedLocalesOf(["en-US", "en"]);
+if(r.length != 2 || r[0] != "en-US" || r[1] != "en") msg += "|two locales " + r;
+if(c.supportedLocalesOf([]).length || c.supportedLocalesOf().length) msg += "|no locales";
+r = new c("en-US").resolvedOptions();
+if(typeof r != "object" || r.locale != "en-US" || r.numberingSystem != "latn") msg += "|resolvedOptions";
+}
+if(new Intl.NumberFormat("en-US").format(1234567) != "1,234,567") msg += "|format";
+} catch(e) { msg += "|blowup " + e; }
+document.getElementById("show").innerHTML = msg;
+</script>
+</body>
