@@ -3966,70 +3966,19 @@ var ENCODEINTO_BUILD = false;
   }
 
 
-  try {
-    new ReadableStream({ type: 'bytes' })
-    stream = function stream() {
-      var position = 0
-      var blob = this
-
-      return new ReadableStream({
-        type: 'bytes',
-        autoAllocateChunkSize: 524288,
-
-        pull: function (controller) {
-          var v = controller.byobRequest.view
-          var chunk = blob.slice(position, position + v.byteLength)
-          return chunk.arrayBuffer()
-          .then(function (buffer) {
-            var uint8array = new Uint8Array(buffer)
-            var bytesRead = uint8array.byteLength
-
-            position += bytesRead
-            v.set(uint8array)
-              controller.byobRequest.respond(bytesRead)
-
-            if(position >= blob.size)
-              controller.close()
-          })
-        }
-      })
-    }
-  } catch (e) {
-    try {
-      new ReadableStream({})
-      stream = function stream(blob){
-        var position = 0
-        var blob = this
-
-        return new ReadableStream({
-          pull: function (controller) {
-            var chunk = blob.slice(position, position + 524288)
-
-            return chunk.arrayBuffer().then(function (buffer) {
-              position += buffer.byteLength
-              var uint8array = new Uint8Array(buffer)
-              controller.enqueue(uint8array)
-
-              if (position == blob.size)
-                controller.close()
-            })
-          }
+  // the whole blob as one chunk; the stream belongs to the calling window
+  stream = function stream() {
+    var blob = this
+    return new (my$win().ReadableStream)({
+      type: 'bytes',
+      pull: function (controller) {
+        return blob.arrayBuffer().then(function (buffer) {
+          if (buffer.byteLength) controller.enqueue(new Uint8Array(buffer))
+          controller.close()
         })
       }
-    } catch (e) {
-      try {
-        new Response('').body.getReader().read()
-        stream = function stream() {
-          return (new Response(this)).body
-        }
-      } catch (e) {
-        stream = function stream() {
-          throw new Error('Include https://github.com/MattiasBuelens/web-streams-polyfill')
-        }
-      }
-    }
+    })
   }
-
 
   if (!blob.arrayBuffer) {
     blob.arrayBuffer = function arrayBuffer() {
