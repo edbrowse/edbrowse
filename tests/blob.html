@@ -1,0 +1,74 @@
+<head><meta charset=utf-8></head><body>
+<p id=show>start</p>
+<script>
+// Blob, File, FileReader, FormData, URLSearchParams and the text coders
+// belong to this window: their arrays are our arrays, and we can add to them.
+try {
+msg = "ok";
+function bad(s) { msg += "|" + s; }
+function done() { document.getElementById("show").innerHTML = msg; }
+
+u = new TextEncoder().encode("h\u00e9");
+if(!(u instanceof Uint8Array)) bad("encode is not a Uint8Array");
+if(u.length !== 3 || u[1] !== 0xc3 || u[2] !== 0xa9) bad("encode bytes");
+if(new TextDecoder().decode(u) != "h\u00e9") bad("decode");
+if(new TextDecoder().decode(u.buffer.slice(u.byteOffset, u.byteOffset + 3)) != "h\u00e9") bad("decode a buffer");
+
+b = new Blob(["ab", new Uint8Array([99, 100])], {type: "text/plain"});
+if(!(b instanceof Blob) || b.size !== 4 || b.type != "text/plain") bad("blob");
+s = b.slice(1, 3);
+if(s.size !== 2) bad("slice");
+f = new File(["xyz"], "a.txt", {type: "text/plain"});
+if(!(f instanceof File) || !(f instanceof Blob) || f.name != "a.txt" || f.size !== 3) bad("file");
+
+// a page or a library can add to these classes
+Blob.prototype.eb$extra = function() { return this.size * 2; };
+if(b.eb$extra() !== 8) bad("add to Blob.prototype");
+FormData.prototype.eb$extra = 7;
+URLSearchParams.prototype.eb$extra = 7;
+if(new FormData().eb$extra !== 7 || new URLSearchParams().eb$extra !== 7) bad("add to the prototypes");
+
+p = new URLSearchParams("a=1&a=3&b=two%20words");
+if(p.get("b") != "two words" || p.getAll("a").join() != "1,3") bad("search params");
+p.append("c", "x y");
+if(p.toString() != "a=1&a=3&b=two+words&c=x+y") bad("search params string " + p);
+if(new URL("http://x.org/p?q=7").searchParams.get("q") != "7") bad("url search params");
+
+fd = new FormData;
+fd.append("n", "v");
+fd.append("file", f);
+if(fd.get("n") != "v" || !fd.has("file") || !(fd.get("file") instanceof File)) bad("form data");
+if([...fd.keys()].join() != "n,file") bad("form data keys");
+
+url = URL.createObjectURL(b);
+if(typeof url != "string" || !url) bad("createObjectURL");
+
+// the readers answer later
+r1 = r2 = r3 = r4 = r5 = null;
+fr = new FileReader;
+fr.onload = function(e) { r1 = e.target.result; if(e.type != "load" || e.target !== fr || this !== fr) bad("load event"); };
+fr.readAsText(b);
+fr2 = new FileReader;
+fr2.addEventListener("load", e => { r2 = e.target.result; });
+fr2.readAsArrayBuffer(b);
+fr3 = new FileReader;
+fr3.onloadend = () => { r3 = fr3.result; };
+fr3.readAsDataURL(new Blob(["hi"], {type: "text/plain"}));
+b.text().then(t => { r4 = t; });
+s.arrayBuffer().then(a => { r5 = a; });
+
+tries = 0;
+check = () => {
+if(r1 !== null && r2 && r3 && r4 !== null && r5 || ++tries == 40) {
+if(r1 != "abcd") bad("readAsText " + r1);
+if(!(r2 instanceof ArrayBuffer) || r2.byteLength !== 4) bad("readAsArrayBuffer");
+if(r3 != "data:text/plain;base64,aGk=") bad("readAsDataURL " + r3);
+if(r4 != "abcd") bad("blob text " + r4);
+if(!(r5 instanceof ArrayBuffer) || r5.byteLength !== 2 || new Uint8Array(r5)[1] !== 99) bad("slice arrayBuffer");
+done();
+} else setTimeout(check, 50);
+};
+check();
+} catch(e) { msg = "blowup " + e + "<br>" + String(e.stack).replace(/\n/g, "<br>"); done(); }
+</script>
+</body>

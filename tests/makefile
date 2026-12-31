@@ -1,7 +1,7 @@
 # Each local check has its own process and temporary output files.
 PROGRAM ?= ../src/edbrowse
 
-checks = abort.html classlist.html collection.html custom.html dataurl.html dynamic-form.html \
+checks = abort.html blob.html classlist.html collection.html custom.html dataurl.html dynamic-form.html \
 	events.html fragment.html getelem.html intersection.html module.html \
 	multiline-attribute.html mutation.html \
 	performance-observer.html queryselector.html range.html \
