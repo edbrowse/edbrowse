@@ -8008,7 +8008,7 @@ FileReader could not find the document;
 and the classes were frozen, though some libraries add to them.
 Here each window compiles its own copy.
 If you want to grab a more recent snapshot, and you're not sure
-what I had to change to make it work, look for my$win().
+what I had to change to make it work, look for the edbrowse: comments.
 *********************************************************************/
 
 // TextDecoder TextEncoder   https://github.com/anonyco/FastestSmallestTextEncoderDecoder
@@ -8841,11 +8841,11 @@ const ENCODEINTO_BUILD = false;
 
     Blob.prototype.arrayBuffer = function () {
       // edbrowse: an ArrayBuffer as promised, not the Uint8Array itself
-      return my$win().Promise.resolve(Uint8Array.from(this._buffer).buffer)
+      return Promise.resolve(Uint8Array.from(this._buffer).buffer)
     }
 
     Blob.prototype.text = function () {
-      return my$win().Promise.resolve(textDecode(this._buffer))
+      return Promise.resolve(textDecode(this._buffer))
     }
 
     Blob.prototype.slice = function (start, end, type) {
@@ -9071,7 +9071,7 @@ const ENCODEINTO_BUILD = false;
   var stream
 
   function promisify(obj) {
-    return new (my$win().Promise)(function(resolve, reject) {
+    return new Promise(function(resolve, reject) {
       obj.onload =
       obj.onerror = function(evt) {
         obj.onload =
@@ -9085,10 +9085,10 @@ const ENCODEINTO_BUILD = false;
   }
 
 
-  // the whole blob as one chunk; the stream belongs to the calling window
+  // edbrowse: the whole blob as one chunk
   stream = function stream() {
     var blob = this
-    return new (my$win().ReadableStream)({
+    return new ReadableStream({
       type: 'bytes',
       pull: function (controller) {
         return blob.arrayBuffer().then(function (buffer) {
