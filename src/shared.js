@@ -1776,6 +1776,10 @@ That is what script+ is for, and so far the only place we use + */
             alert3(`script type ${c.type} not executed`);
             continue;
         }
+        if(c.noModule) {
+            alert3("script nomodule not executed");
+            continue;
+        }
         alert3("exec attached")
         d.currentScript = c;
         try {
@@ -2624,6 +2628,19 @@ m = Math.floor(m/1000)
 }
 return sign + m + s;
 }})
+
+// We only speak English, so those are the locales we support.
+function Intl_supported(l) {
+if(typeof l == "string") l = [l];
+if(!l || typeof l[Symbol.iterator] != "function") return [];
+return Array.from(l).filter(x => typeof x == "string" && /^en(-|$)/i.test(x));
+}
+Object.defineProperty(Intl_dt, "supportedLocalesOf", {value:Intl_supported})
+Object.defineProperty(Intl_num, "supportedLocalesOf", {value:Intl_supported})
+Object.defineProperty(Intl_dt.prototype, "resolvedOptions", {value:function() {
+return {locale:"en-US", calendar:"gregory", numberingSystem:"latn", timeZone:"UTC"}}})
+Object.defineProperty(Intl_num.prototype, "resolvedOptions", {value:function() {
+return {locale:"en-US", numberingSystem:"latn", style:"decimal"}}})
 
 function Intl() {}
 Object.defineProperty(Intl, "DateTimeFormat", {value:Intl_dt})
