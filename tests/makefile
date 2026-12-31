@@ -5,7 +5,7 @@ checks = abort.html classlist.html collection.html custom.html dynamic-form.html
 	events.html fragment.html getelem.html intersection.html module.html \
 	multiline-attribute.html mutation.html \
 	performance-observer.html queryselector.html range.html \
-	script-adds-nodes.html scriptorder.html style.html \
+	script-adds-nodes.html scriptorder.html streams.html style.html \
 	table.html timer.html unbalanced-attribute.html worker.html \
 	xhr-response.html table-render
 ifeq ($(strip $(LOCAL)),)
