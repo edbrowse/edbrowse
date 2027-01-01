@@ -58,6 +58,51 @@ const d = document.createElement("div");
 d.innerHTML = "<i>a</i><i>b</i>";
 if(d.querySelectorAll("i").length != 2) msg += "|querySelectorAll after";
 
+// console takes any number of arguments, and the less common methods exist
+for(const f of ["debug", "log", "info", "warn", "error", "dir", "dirxml", "table",
+"group", "groupCollapsed", "groupEnd", "trace", "assert", "count", "countReset",
+"time", "timeLog", "timeEnd", "clear"]) {
+    if(typeof console[f] != "function") { msg += `|console.${f} missing`; continue; }
+    try { console[f]("test", 7, {a: 1}, Symbol("s"), Object.create(null), new Error("fine")); }
+    catch(e) { msg += `|console.${f} ${e.name}`; }
+}
+// pages wrap console methods, or replace the whole thing
+{
+const old = console.log;
+let seen = "";
+console.log = function(...a) { seen = a.join(","); };
+console.log("x", 1);
+if(seen != "x,1") msg += "|console.log not wrapped";
+console.log = old;
+const c = window.console;
+window.console = {kangaroo: 1};
+if(console.kangaroo != 1) msg += "|console not replaced";
+window.console = c;
+}
+
+// small things pages call without checking
+if(typeof navigator.sendBeacon != "function") msg += "|sendBeacon missing";
+else {
+    try { navigator.sendBeacon("ftp://example.com/x", "data"); msg += "|sendBeacon took ftp"; }
+    catch(e) { if(e.name != "TypeError") msg += "|sendBeacon threw " + e.name; }
+}
+{
+const p = new Image().decode();
+if(!(p instanceof Promise)) msg += "|img.decode did not return a promise";
+else p.catch(function() {});
+const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+svg.appendChild(path);
+document.body.appendChild(svg);
+// elements made in the svg namespace are svg elements
+if(!(svg instanceof SVGSVGElement) || !(path instanceof SVGPathElement)) msg += "|createElementNS svg class";
+if(path.tagName != "path" || path.localName != "path" || path.namespaceURI != "http://www.w3.org/2000/svg") msg += "|createElementNS svg names";
+if(!(document.createElementNS("http://www.w3.org/2000/svg", "circle") instanceof SVGElement)) msg += "|createElementNS circle";
+const box = path.getBBox();
+if(typeof box.x != "number" || typeof box.width != "number" || typeof box.height != "number") msg += "|getBBox";
+if(!Array.isArray(new IntersectionObserver(function() {}).takeRecords())) msg += "|IntersectionObserver.takeRecords";
+}
+
 show.textContent = msg;
 } catch(e) { show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>");}
 </script>

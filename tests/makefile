@@ -2,13 +2,13 @@
 PROGRAM ?= ../src/edbrowse
 
 checks = abort.html blob.html bytes.html classlist.html collection.html custom.html \
-	dataurl.html dynamic-form.html equalnode.html events.html \
-	fragment.html getelem.html intersection.html intl.html \
+	dataurl.html dialog.html dynamic-form.html equalnode.html events.html \
+	fragment.html getelem.html intersection.html intl.html matrix.html \
 	module.html  multiline-attribute.html mutation.html \
 	nomodule.html \
 	performance-observer.html queryselector.html random.html range.html \
 	reporterror.html \
-	script-adds-nodes.html scriptorder.html streams.html style.html \
+	script-adds-nodes.html scriptorder.html slot.html streams.html style.html \
 	table.html timer.html unbalanced-attribute.html \
 	window.html worker.html \
 	xhr-response.html \

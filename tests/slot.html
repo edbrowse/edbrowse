@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html>
+<body>
+<p id=show>start</p>
+<div id=host><b slot=title>heading</b>loose text<i>one</i><u slot=nobody>lost</u><i>two</i><s slot=title>second</s></div>
+<script>
+"use strict";
+// slots in a shadow root, and what is assigned to them
+try {
+let msg = "ok";
+const host = document.getElementById("host");
+const root = host.attachShadow({mode: "open"});
+root.innerHTML = "<slot name=title></slot><slot id=plain><em>fallback</em></slot><slot name=title id=dup></slot><slot name=empty><span>none</span></slot>";
+const [title, plain, dup, empty] = root.querySelectorAll("slot");
+if(!(title instanceof HTMLSlotElement)) msg += "|not an HTMLSlotElement";
+if(!(document.createElement("slot") instanceof HTMLSlotElement)) msg += "|created slot is not an HTMLSlotElement";
+if(title.name != "title" || plain.name != "") msg += "|slot name";
+const names = (a) => a.map((n) => n.nodeType == 3 ? "#" + n.data : n.nodeName + ":" + n.textContent).join(",");
+
+let a = title.assignedNodes();
+if(names(a) != "B:heading,S:second") msg += "|named slot nodes " + names(a);
+a = title.assignedElements();
+if(names(a) != "B:heading,S:second") msg += "|named slot elements " + names(a);
+a = plain.assignedNodes();
+if(names(a) != "#loose text,I:one,I:two") msg += "|default slot nodes " + names(a);
+a = plain.assignedElements();
+if(names(a) != "I:one,I:two") msg += "|default slot elements " + names(a);
+// a second slot of the same name gets nothing
+if(dup.assignedNodes().length != 0) msg += "|duplicate slot has nodes";
+// nothing assigned: empty, or the fallback content if flattened
+if(empty.assignedNodes().length != 0) msg += "|empty slot has nodes";
+a = empty.assignedNodes({flatten: true});
+if(names(a) != "SPAN:none") msg += "|flatten fallback " + names(a);
+a = plain.assignedNodes({flatten: true});
+if(names(a) != "#loose text,I:one,I:two") msg += "|flatten with nodes " + names(a);
+
+if(host.querySelector("b").assignedSlot != title) msg += "|assignedSlot of b";
+if(host.querySelector("i").assignedSlot != plain) msg += "|assignedSlot of i";
+if(host.querySelector("u").assignedSlot !== null) msg += "|assignedSlot with no such slot";
+if(host.assignedSlot !== null) msg += "|assignedSlot outside a shadow host";
+
+// changing the slot attribute moves the node
+host.querySelector("u").setAttribute("slot", "empty");
+if(names(empty.assignedNodes()) != "U:lost") msg += "|after slot change " + names(empty.assignedNodes());
+// a slot that is not in a shadow root has nothing
+const lone = document.createElement("slot");
+document.body.appendChild(lone);
+if(lone.assignedNodes().length != 0) msg += "|slot outside a shadow root";
+
+show.textContent = msg;
+} catch(e) { show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>");}
+</script>
+</body>
+</html>

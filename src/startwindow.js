@@ -42,6 +42,7 @@ this.eb$frameElement = function() { return this}
 this.eb$getter_cd = ()=>null;
 this.eb$getter_cw = ()=>null;
     this.win$close = function() { };
+    this.eb$zonelist = () => null;
     this.querySelector0 = () => null;
     this.querySelectorAll = () => [];
     this.querySelector = () => null;
@@ -1884,11 +1885,19 @@ running script calls setAttribute, then we want to observe the change. */
         return Element.getElementSibling(this,"previous");
     }
 
+    // out with the old children, in with these
+    replaceChildren()
+    {
+        while(this.firstChild) this.removeChild(this.firstChild);
+        this.append(...arguments);
+    }
+
     append()
     {
         const additions = [];
         for(let c of arguments) {
-            if(typeof c == "string") c = document.createTextNode(c);
+            // anything that is not a node becomes text
+            if(!(c && typeof c == "object" && c.nodeType)) c = document.createTextNode("" + c);
             if(c.nodeType == 11) { // descend into fragment
                 // make one mutation record to delete all the nodes under fragment
                 // but fragment isn't rooted and it shouldn't matter.
@@ -1917,7 +1926,8 @@ running script calls setAttribute, then we want to observe the change. */
         const additions = [];
         const first = this.firstChild;
         for(let c of arguments) {
-            if(typeof c == "string") c = document.createTextNode(c);
+            // anything that is not a node becomes text
+            if(!(c && typeof c == "object" && c.nodeType)) c = document.createTextNode("" + c);
             if(c.nodeType == 11) { // descend into fragment
                 const deletions = [];
                 for(let f of Array.from(c.childNodes)) {
@@ -1945,7 +1955,8 @@ running script calls setAttribute, then we want to observe the change. */
         if(!p) return;
         const additions = [];
         for(let c of arguments) {
-            if(typeof c == "string") c = document.createTextNode(c);
+            // anything that is not a node becomes text
+            if(!(c && typeof c == "object" && c.nodeType)) c = document.createTextNode("" + c);
             if(c.nodeType == 11) { // descend into fragment
                 const deletions = [];
                 for(let f of Array.from(c.childNodes)) {
@@ -1974,7 +1985,8 @@ running script calls setAttribute, then we want to observe the change. */
         const n = this.nextSibling;
         const additions = [];
         for(let c of arguments) {
-            if(typeof c == "string") c = document.createTextNode(c);
+            // anything that is not a node becomes text
+            if(!(c && typeof c == "object" && c.nodeType)) c = document.createTextNode("" + c);
             if(c.nodeType == 11) { // descend into fragment
                 const deletions = [];
                 for(let f of Array.from(c.childNodes)) {
@@ -2003,7 +2015,8 @@ running script calls setAttribute, then we want to observe the change. */
         const n = this.nextSibling;
         const additions = [];
         for(let c of arguments) {
-            if(typeof c == "string") c = document.createTextNode(c);
+            // anything that is not a node becomes text
+            if(!(c && typeof c == "object" && c.nodeType)) c = document.createTextNode("" + c);
             if(c.nodeType == 11) { // descend into fragment
                 const deletions = [];
                 for(let f of Array.from(c.childNodes)) {
@@ -2224,6 +2237,8 @@ for (const e of [
 
 // these have node type 1, just like HTMLElement.
 SVGElement.prototype.nodeType = 1;
+// We lay nothing out, so the box of a shape is empty, like getBoundingClientRect.
+SVGGraphicsElement.prototype.getBBox = function() { return {x: 0, y: 0, width: 0, height: 0}; };
 
 // The html element, which spans the DOM nodes that you know and love.
 this.HTMLElement = class HTMLElement extends Element
@@ -2669,6 +2684,8 @@ all those classes will exist. */
         case "hr": c = new HTMLHRElement; break;
         case "blockquote": case "q": c = new HTMLQuoteElement; break;
         case "details": c = new HTMLDetailsElement; break;
+        case "slot": c = new HTMLSlotElement; break;
+        case "dialog": c = new HTMLDialogElement; break;
         case "title":
             // in isolation, I have no idea if this is an html title or an svg title.
             // we just have to guess.
@@ -2742,6 +2759,24 @@ all those classes will exist. */
     createElementNS(nsurl,s)
     {
         let mismatch = false;
+        // An svg element gets its svg class, as it does when the parser finds it.
+        // This is how scripts draw, so they expect methods like getBBox.
+        if(nsurl == "http://www.w3.org/2000/svg" && typeof s == "string" && s.match(/^[a-zA-Z][\w-]*$/)) {
+            const svgclass = {svg: "SVGSVGElement", path: "SVGPathElement",
+            polygon: "SVGPolygonElement", ellipse: "SVGEllipseElement",
+            rect: "SVGRectElement", linearGradient: "SVGLinearGradientElement",
+            defs: "SVGDefsElement", stop: "SVGStopElement", mask: "SVGMaskElement",
+            use: "SVGUseElement", g: "SVGGElement", title: "SVGTitleElement",
+            style: "SVGStyleElement"};
+            const c = new window[svgclass[s] || "SVGElement"];
+            odp(c, "nodeName", {value:s,writable:true,configurable:true});
+            odp(c, "tagName", {value:s,writable:true,configurable:true});
+            c.namespaceURI = new z$URL(nsurl);
+            c.prefix = "";
+            c.localName = s;
+            domLinkage('c', c, s);
+            return c;
+        }
         let u = this.createElement(s);
         if(!u) return null;
         if(!nsurl) nsurl = "";
@@ -3007,6 +3042,8 @@ class HTMLImageElement extends HTMLElement
     constructor() { super(); }
     get alt() { return this.getAttribute("alt"); }
     set alt(v) { this.setAttribute("alt", v); }
+    // we never decode an image, so there is nothing to wait for
+    decode() { return Promise.resolve(); }
 }
 swdc(HTMLImageElement);
 window.Image = HTMLImageElement; // alias
@@ -3777,6 +3814,66 @@ class HTMLDetailsElement extends HTMLElement
     set open(v) { if(v === false) this.removeAttribute("open"); else this.setAttribute("open", ""); }
 }
 swdc(HTMLDetailsElement);
+
+// <slot> in a shadow root stands for the children of the host that ask for it.
+class HTMLSlotElement extends HTMLElement
+{
+    constructor() { super(); }
+    get name() { return this.getAttribute("name") || ""; }
+    set name(v) { this.setAttribute("name", v); }
+    assignedNodes(o)
+    {
+        let a = [];
+        const root = this.getRootNode();
+        const host = root && root.eb$shadowNode;
+        // if two slots have the same name, the first one gets the nodes
+        if(host && mw$.eb$slotfor(root, this.name) === this)
+            for(const c of host.childNodes) {
+                if(c.nodeType == 1 ? (c.getAttribute("slot") || "") == this.name :
+                c.nodeType == 3 && !this.name) a.push(c);
+            }
+        // with nothing assigned, flatten gives the slot's own fallback content
+        if(!a.length && typeof o == "object" && o && o.flatten)
+            a = Array.from(this.childNodes);
+        return a;
+    }
+    assignedElements(o) { return this.assignedNodes(o).filter((n) => n.nodeType == 1); }
+    assign() { }
+}
+swdc(HTMLSlotElement);
+// <dialog>
+class HTMLDialogElement extends HTMLElement
+{
+    #modal = false;
+    constructor() { super(); this.returnValue = ""; }
+    get open() { return this.hasAttribute("open"); }
+    set open(v) { if(v === false) this.removeAttribute("open"); else this.setAttribute("open", ""); }
+    show() { if(!this.open) this.open = true, this.#modal = false; }
+    showModal()
+    {
+        if(this.open && this.#modal) return;
+        if(this.open) throw new DOMException("The dialog is already open as a non-modal dialog.", "InvalidStateError");
+        if(!this.isConnected) throw new DOMException("The element is not in a Document.", "InvalidStateError");
+        this.open = true, this.#modal = true;
+    }
+    close(v)
+    {
+        if(!this.open) return;
+        if(v !== undefined) this.returnValue = "" + v;
+        this.open = false, this.#modal = false;
+        // our events bubble unless told otherwise; this one does not
+        setTimeout(() => this.dispatchEvent(new Event("close", {bubbles: false, cancelable: false})), 0);
+    }
+    requestClose(v) { this.close(v); }
+}
+swdc(HTMLDialogElement);
+
+// the slot, in the parent's open shadow root, that this element lands in
+odp(Element.prototype, "assignedSlot", {get() {
+    const p = this.parentNode;
+    const root = p && p.shadowRoot;
+    return root ? mw$.eb$slotfor(root, this.getAttribute("slot") || "") : null;
+}, configurable: true});
 
 // <object>
 class HTMLObjectElement extends HTMLElement
@@ -6670,6 +6767,17 @@ sdpc("importNode", function(start,deep) {
 sdp("nodeContains", mw$.nodeContains)
 sdpc("createNodeIterator", mw$.createNodeIterator)
 sdpc("createTreeWalker", mw$.createTreeWalker)
+// a loose attribute, to be given a value and handed to setAttributeNode
+sdpc("createAttribute", function(name) {
+    name = "" + name;
+    if(!name || name.match(/[\s\/>=]/))
+        throw new DOMException(`'${name}' is not a valid attribute name.`, "InvalidCharacterError");
+    const a = new Attr;
+    a.name = this.eb$xml ? name : name.toLowerCase();
+    a.value = "";
+    a.specified = true;
+    return a;
+})
 sdpc("eb$xml", false)
 sdpc("close", eb$voidfunction)
 sdpc("write", eb$write)
@@ -6773,14 +6881,292 @@ height: 768, width: 1024,
 availHeight: 768, availWidth: 1024, availTop: 0, availLeft: 0,
 colorDepth: 24})
 
-swp("console", {
-debug: function(obj) { mw$.logtime(3, "debug", obj)},
-log: function(obj) { mw$.logtime(3, "log", obj)},
-info: function(obj) { mw$.logtime(3, "info", obj)},
-warn: function(obj) { mw$.logtime(3, "warn", obj)},
-error: function(obj) { mw$.logtime(3, "error", obj)},
+// DOMPoint and DOMMatrix, the 4x4 matrix of a css transform.
+// We draw nothing, but scripts do this arithmetic and expect right answers.
+;(function() {
+const K = ["m11", "m12", "m13", "m14", "m21", "m22", "m23", "m24",
+"m31", "m32", "m33", "m34", "m41", "m42", "m43", "m44"];
+const ID = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+const num = (x, d) => x === undefined ? d : +x;
+
+class DOMPointReadOnly {
+    constructor(x, y, z, w) { this.x = num(x, 0); this.y = num(y, 0); this.z = num(z, 0); this.w = num(w, 1); }
+    static fromPoint(p) { p = p || {}; return new this(p.x, p.y, p.z, p.w); }
+    matrixTransform(m) { return DOMMatrixReadOnly.fromMatrix(m).transformPoint(this); }
+    toJSON() { return {x: this.x, y: this.y, z: this.z, w: this.w}; }
+}
+class DOMPoint extends DOMPointReadOnly { }
+
+// a transform list such as translate(10px, 20px) rotate(30deg)
+function parse(text) {
+    let m = new DOMMatrix;
+    text = text.trim();
+    if (text == "" || text == "none") return m;
+    const re = /\s*([a-zA-Z0-9]+)\s*\(([^)]*)\)\s*/y;
+    let t, found = false;
+    while ((t = re.exec(text))) {
+        found = true;
+        const raw = t[2].split(",").map((x) => x.trim());
+        const v = raw.map((x) => parseFloat(x));
+        if (v.some(isNaN)) throw new DOMException("Failed to parse '" + text + "'.", "SyntaxError");
+        const deg = (i) => {
+            const x = raw[i];
+            if (/grad$/.test(x)) return v[i] * 0.9;
+            if (/rad$/.test(x)) return v[i] * 180 / Math.PI;
+            if (/turn$/.test(x)) return v[i] * 360;
+            return v[i];
+        };
+        switch (t[1]) {
+        case "matrix":
+            if (v.length != 6) throw new DOMException("Failed to parse '" + text + "'.", "SyntaxError");
+            m.multiplySelf(new DOMMatrix(v)); break;
+        case "matrix3d":
+            if (v.length != 16) throw new DOMException("Failed to parse '" + text + "'.", "SyntaxError");
+            m.multiplySelf(new DOMMatrix(v)); break;
+        case "translate": m.translateSelf(v[0], num(v[1], 0)); break;
+        case "translateX": m.translateSelf(v[0], 0); break;
+        case "translateY": m.translateSelf(0, v[0]); break;
+        case "translateZ": m.translateSelf(0, 0, v[0]); break;
+        case "translate3d": m.translateSelf(v[0], v[1], v[2]); break;
+        case "scale": m.scaleSelf(v[0], num(v[1], v[0])); break;
+        case "scaleX": m.scaleSelf(v[0], 1); break;
+        case "scaleY": m.scaleSelf(1, v[0]); break;
+        case "scaleZ": m.scaleSelf(1, 1, v[0]); break;
+        case "scale3d": m.scaleSelf(v[0], v[1], v[2]); break;
+        case "rotate": case "rotateZ": m.rotateSelf(0, 0, deg(0)); break;
+        case "rotateX": m.rotateSelf(deg(0), 0, 0); break;
+        case "rotateY": m.rotateSelf(0, deg(0), 0); break;
+        case "skewX": m.skewXSelf(deg(0)); break;
+        case "skewY": m.skewYSelf(deg(0)); break;
+        default: throw new DOMException("Failed to parse '" + text + "'.", "SyntaxError");
+        }
+        if (re.lastIndex == text.length) return m;
+    }
+    throw new DOMException("Failed to parse '" + text + "'.", "SyntaxError");
+}
+
+class DOMMatrixReadOnly {
+    #two = true;
+    constructor(init) {
+        let v = ID;
+        if (typeof init == "string") {
+            const m = parse(init);
+            v = K.map((k) => m[k]);
+            this.#two = m.is2D;
+        } else if (init !== undefined) {
+            v = Array.from(init, Number);
+            if (v.length == 6) v = [v[0],v[1],0,0, v[2],v[3],0,0, 0,0,1,0, v[4],v[5],0,1];
+            else if (v.length == 16) this.#two = false;
+            else throw new TypeError("The sequence must contain 6 elements for a 2D matrix or 16 elements for a 3D matrix.");
+        }
+        for (let i = 0; i < 16; ++i) this[K[i]] = v[i];
+    }
+    static fromMatrix(o) {
+        o = o || {};
+        if (o instanceof DOMMatrixReadOnly) {
+            const m = new this(K.map((k) => o[k]));
+            m.#two = o.#two;
+            return m;
+        }
+        const g = (k, alt, d) => o[k] !== undefined ? +o[k] : o[alt] !== undefined ? +o[alt] : d;
+        const v = [g("m11","a",1), g("m12","b",0), num(o.m13,0), num(o.m14,0),
+        g("m21","c",0), g("m22","d",1), num(o.m23,0), num(o.m24,0),
+        num(o.m31,0), num(o.m32,0), num(o.m33,1), num(o.m34,0),
+        g("m41","e",0), g("m42","f",0), num(o.m43,0), num(o.m44,1)];
+        const m = new this(v);
+        m.#two = o.is2D !== undefined ? !!o.is2D : m.#flat();
+        return m;
+    }
+    static fromFloat32Array(a) { return new this(a); }
+    static fromFloat64Array(a) { return new this(a); }
+    #flat() {
+        return !this.m13 && !this.m14 && !this.m23 && !this.m24 && !this.m31 &&
+        !this.m32 && !this.m34 && !this.m43 && this.m33 == 1 && this.m44 == 1;
+    }
+    get is2D() { return this.#two && this.#flat(); }
+    get isIdentity() { return K.every((k, i) => this[k] == ID[i]); }
+    get a() { return this.m11; } set a(x) { this.m11 = x; }
+    get b() { return this.m12; } set b(x) { this.m12 = x; }
+    get c() { return this.m21; } set c(x) { this.m21 = x; }
+    get d() { return this.m22; } set d(x) { this.m22 = x; }
+    get e() { return this.m41; } set e(x) { this.m41 = x; }
+    get f() { return this.m42; } set f(x) { this.m42 = x; }
+
+    // this = left x right, both given as the 16 values; two says if the result can be 2D
+    static #set(m, l, r, two) {
+        for (let c = 0; c < 4; ++c) for (let row = 0; row < 4; ++row) {
+            let x = 0;
+            for (let k = 0; k < 4; ++k) x += l[k * 4 + row] * r[c * 4 + k];
+            m[K[c * 4 + row]] = x;
+        }
+        m.#two = two;
+        return m;
+    }
+    #v() { return K.map((k) => this[k]); }
+    // post multiply by the 16 values r
+    #post(r, flat) { return DOMMatrixReadOnly.#set(this, this.#v(), r, this.#two && flat); }
+
+    multiplySelf(o) {
+        o = o instanceof DOMMatrixReadOnly ? o : DOMMatrix.fromMatrix(o);
+        return DOMMatrixReadOnly.#set(this, this.#v(), o.#v(), this.#two && o.#two);
+    }
+    preMultiplySelf(o) {
+        o = o instanceof DOMMatrixReadOnly ? o : DOMMatrix.fromMatrix(o);
+        return DOMMatrixReadOnly.#set(this, o.#v(), this.#v(), this.#two && o.#two);
+    }
+    translateSelf(x, y, z) {
+        x = num(x, 0), y = num(y, 0), z = num(z, 0);
+        return this.#post([1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1], !z);
+    }
+    scaleSelf(sx, sy, sz, ox, oy, oz) {
+        sx = num(sx, 1), sy = num(sy, sx), sz = num(sz, 1);
+        ox = num(ox, 0), oy = num(oy, 0), oz = num(oz, 0);
+        this.translateSelf(ox, oy, oz);
+        this.#post([sx,0,0,0, 0,sy,0,0, 0,0,sz,0, 0,0,0,1], sz == 1);
+        return this.translateSelf(-ox, -oy, -oz);
+    }
+    scale3dSelf(s, ox, oy, oz) { s = num(s, 1); return this.scaleSelf(s, s, s, ox, oy, oz); }
+    rotateSelf(rx, ry, rz) {
+        rx = num(rx, 0);
+        if (ry === undefined && rz === undefined) rz = rx, rx = 0, ry = 0;
+        ry = num(ry, 0), rz = num(rz, 0);
+        const t = (d) => { const a = d * Math.PI / 180; return [Math.cos(a), Math.sin(a)]; };
+        let [c, s] = t(rz);
+        if (rz) this.#post([c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1], true);
+        [c, s] = t(ry);
+        if (ry) this.#post([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1], false);
+        [c, s] = t(rx);
+        if (rx) this.#post([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1], false);
+        return this;
+    }
+    rotateFromVectorSelf(x, y) {
+        x = num(x, 0), y = num(y, 0);
+        return x || y ? this.rotateSelf(Math.atan2(y, x) * 180 / Math.PI) : this;
+    }
+    skewXSelf(d) { return this.#post([1,0,0,0, Math.tan(num(d, 0) * Math.PI / 180),1,0,0, 0,0,1,0, 0,0,0,1], true); }
+    skewYSelf(d) { return this.#post([1,Math.tan(num(d, 0) * Math.PI / 180),0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1], true); }
+    invertSelf() {
+        const m = this.#v(), inv = new Array(16);
+        // cofactors of a 4x4, the long way
+        inv[0] = m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
+        inv[4] = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] - m[8]*m[7]*m[14] - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];
+        inv[8] = m[4]*m[9]*m[15] - m[4]*m[11]*m[13] - m[8]*m[5]*m[15] + m[8]*m[7]*m[13] + m[12]*m[5]*m[11] - m[12]*m[7]*m[9];
+        inv[12] = -m[4]*m[9]*m[14] + m[4]*m[10]*m[13] + m[8]*m[5]*m[14] - m[8]*m[6]*m[13] - m[12]*m[5]*m[10] + m[12]*m[6]*m[9];
+        inv[1] = -m[1]*m[10]*m[15] + m[1]*m[11]*m[14] + m[9]*m[2]*m[15] - m[9]*m[3]*m[14] - m[13]*m[2]*m[11] + m[13]*m[3]*m[10];
+        inv[5] = m[0]*m[10]*m[15] - m[0]*m[11]*m[14] - m[8]*m[2]*m[15] + m[8]*m[3]*m[14] + m[12]*m[2]*m[11] - m[12]*m[3]*m[10];
+        inv[9] = -m[0]*m[9]*m[15] + m[0]*m[11]*m[13] + m[8]*m[1]*m[15] - m[8]*m[3]*m[13] - m[12]*m[1]*m[11] + m[12]*m[3]*m[9];
+        inv[13] = m[0]*m[9]*m[14] - m[0]*m[10]*m[13] - m[8]*m[1]*m[14] + m[8]*m[2]*m[13] + m[12]*m[1]*m[10] - m[12]*m[2]*m[9];
+        inv[2] = m[1]*m[6]*m[15] - m[1]*m[7]*m[14] - m[5]*m[2]*m[15] + m[5]*m[3]*m[14] + m[13]*m[2]*m[7] - m[13]*m[3]*m[6];
+        inv[6] = -m[0]*m[6]*m[15] + m[0]*m[7]*m[14] + m[4]*m[2]*m[15] - m[4]*m[3]*m[14] - m[12]*m[2]*m[7] + m[12]*m[3]*m[6];
+        inv[10] = m[0]*m[5]*m[15] - m[0]*m[7]*m[13] - m[4]*m[1]*m[15] + m[4]*m[3]*m[13] + m[12]*m[1]*m[7] - m[12]*m[3]*m[5];
+        inv[14] = -m[0]*m[5]*m[14] + m[0]*m[6]*m[13] + m[4]*m[1]*m[14] - m[4]*m[2]*m[13] - m[12]*m[1]*m[6] + m[12]*m[2]*m[5];
+        inv[3] = -m[1]*m[6]*m[11] + m[1]*m[7]*m[10] + m[5]*m[2]*m[11] - m[5]*m[3]*m[10] - m[9]*m[2]*m[7] + m[9]*m[3]*m[6];
+        inv[7] = m[0]*m[6]*m[11] - m[0]*m[7]*m[10] - m[4]*m[2]*m[11] + m[4]*m[3]*m[10] + m[8]*m[2]*m[7] - m[8]*m[3]*m[6];
+        inv[11] = -m[0]*m[5]*m[11] + m[0]*m[7]*m[9] + m[4]*m[1]*m[11] - m[4]*m[3]*m[9] - m[8]*m[1]*m[7] + m[8]*m[3]*m[5];
+        inv[15] = m[0]*m[5]*m[10] - m[0]*m[6]*m[9] - m[4]*m[1]*m[10] + m[4]*m[2]*m[9] + m[8]*m[1]*m[6] - m[8]*m[2]*m[5];
+        const det = m[0]*inv[0] + m[1]*inv[4] + m[2]*inv[8] + m[3]*inv[12];
+        if (!det) {
+            // no inverse: everything is NaN, and it is not 2D any more
+            for (const k of K) this[k] = NaN;
+            this.#two = false;
+            return this;
+        }
+        for (let i = 0; i < 16; ++i) this[K[i]] = inv[i] / det;
+        return this;
+    }
+    setMatrixValue(text) {
+        const m = parse("" + text);
+        for (const k of K) this[k] = m[k];
+        this.#two = m.is2D;
+        return this;
+    }
+
+    #copy() { return DOMMatrix.fromMatrix(this); }
+    multiply(o) { return this.#copy().multiplySelf(o); }
+    translate(x, y, z) { return this.#copy().translateSelf(x, y, z); }
+    scale(sx, sy, sz, ox, oy, oz) { return this.#copy().scaleSelf(sx, sy, sz, ox, oy, oz); }
+    scale3d(s, ox, oy, oz) { return this.#copy().scale3dSelf(s, ox, oy, oz); }
+    scaleNonUniform(sx, sy) { return this.#copy().scaleSelf(sx, num(sy, 1)); }
+    rotate(rx, ry, rz) { return this.#copy().rotateSelf(rx, ry, rz); }
+    rotateFromVector(x, y) { return this.#copy().rotateFromVectorSelf(x, y); }
+    skewX(d) { return this.#copy().skewXSelf(d); }
+    skewY(d) { return this.#copy().skewYSelf(d); }
+    inverse() { return this.#copy().invertSelf(); }
+    flipX() { return this.#copy().#post([-1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1], true); }
+    flipY() { return this.#copy().#post([1,0,0,0, 0,-1,0,0, 0,0,1,0, 0,0,0,1], true); }
+    transformPoint(p) {
+        p = DOMPoint.fromPoint(p);
+        const {x, y, z, w} = p;
+        return new DOMPoint(
+        this.m11 * x + this.m21 * y + this.m31 * z + this.m41 * w,
+        this.m12 * x + this.m22 * y + this.m32 * z + this.m42 * w,
+        this.m13 * x + this.m23 * y + this.m33 * z + this.m43 * w,
+        this.m14 * x + this.m24 * y + this.m34 * z + this.m44 * w);
+    }
+    toFloat32Array() { return new Float32Array(this.#v()); }
+    toFloat64Array() { return new Float64Array(this.#v()); }
+    toJSON() {
+        const o = {a: this.a, b: this.b, c: this.c, d: this.d, e: this.e, f: this.f};
+        for (const k of K) o[k] = this[k];
+        o.is2D = this.is2D; o.isIdentity = this.isIdentity;
+        return o;
+    }
+    toString() {
+        const v = this.#v();
+        if (v.some((x) => !isFinite(x))) throw new DOMException("DOMMatrix cannot be serialized with NaN or Infinity values.", "InvalidStateError");
+        if (this.is2D) return "matrix(" + [this.a, this.b, this.c, this.d, this.e, this.f].join(", ") + ")";
+        return "matrix3d(" + v.join(", ") + ")";
+    }
+}
+class DOMMatrix extends DOMMatrixReadOnly { }
+// the read-only class keeps the methods that return a new matrix
+for (const k of ["multiplySelf", "preMultiplySelf", "translateSelf", "scaleSelf",
+"scale3dSelf", "rotateSelf", "rotateFromVectorSelf", "skewXSelf", "skewYSelf",
+"invertSelf", "setMatrixValue"]) {
+    odp(DOMMatrix.prototype, k, {value: DOMMatrixReadOnly.prototype[k], writable: true, configurable: true});
+    delete DOMMatrixReadOnly.prototype[k];
+}
+for (const c of [DOMPointReadOnly, DOMPoint, DOMMatrixReadOnly, DOMMatrix]) {
+    odp(c.prototype, Symbol.toStringTag, {value: c.name, configurable: true});
+    sfts(c);
+    swpc(c.name, c);
+}
+swpc("WebKitCSSMatrix", DOMMatrix);
+})();
+
+// The console. Everything goes to the debug log at level 3.
+// Pages replace console, or wrap its methods, so it is changeable.
+;(function() {
+// all the arguments, not just the first, and an error brings its stack
+const text = (args) => args.map((a) => {
+    try {
+        if(a instanceof Error) return a.stack ? a + "\n" + a.stack : "" + a;
+        return typeof a == "symbol" ? a.toString() : "" + a;
+    } catch(e) { return "[object]"; }
+}).join(" ");
+const put = (level) => function(...args) { mw$.logtime(3, level, text(args)); };
+const label = (l) => l === undefined ? "default" : "" + l;
+const counts = new Map, timers = new Map;
+const c = {
+debug: put("debug"), log: put("log"), info: put("info"),
+warn: put("warn"), error: put("error"),
+dir: put("dir"), dirxml: put("dirxml"), table: put("table"),
+group: put("group"), groupCollapsed: put("group"), groupEnd() { },
+trace(...args) { mw$.logtime(3, "trace", text(args) + "\n" + new Error().stack); },
+assert(ok, ...args) { if(!ok) mw$.logtime(3, "error", "Assertion failed" + (args.length ? ": " + text(args) : "")); },
+count(l) { l = label(l); const n = (counts.get(l) || 0) + 1; counts.set(l, n); mw$.logtime(3, "count", l + ": " + n); },
+countReset(l) { counts.delete(label(l)); },
+time(l) { timers.set(label(l), performance.now()); },
+timeLog(l, ...args) {
+    l = label(l);
+    if(timers.has(l)) mw$.logtime(3, "time", l + ": " + (performance.now() - timers.get(l)) + " ms" + (args.length ? " " + text(args) : ""));
+},
+timeEnd(l) { this.timeLog(l); timers.delete(label(l)); },
+clear() { }, profile() { }, profileEnd() { },
 timeStamp: function(label) { if(label === undefined) label = "x"; return label.toString() + (new Date).getTime(); }
-})
+};
+swpc("console", c);
+})();
 
 swpv("navigator", {})
 navigator.appName = "edbrowse";
@@ -6796,6 +7182,17 @@ navigator.cookieEnabled = true;
 odp(navigator, "languages", {enumerable: true,
 get() { return Object.freeze([this.language]); }});
 navigator.onLine = true;
+// Post a little data without waiting for the answer. True means it is on its way.
+navigator.sendBeacon = function(url, data) {
+    if(!arguments.length) throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': 1 argument required, but only 0 present.");
+    const u = new URL(url, document.baseURI || location.href);
+    if(u.protocol != "http:" && u.protocol != "https:")
+        throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S).");
+    const init = {method: "POST", credentials: "include", keepalive: true};
+    if(data !== undefined && data !== null) init.body = data;
+    try { fetch(u.href, init).catch(eb$voidfunction); } catch(e) { return false; }
+    return true;
+};
 navigator.mimeTypes = [];
 navigator.plugins = [];
 // the rest of navigator, and of course the plugins,
@@ -7419,6 +7816,118 @@ for (const name in classes) {
     odp(Intl, name, {value: f, writable: true, configurable: true});
 }
 odp(Intl, "getCanonicalLocales", {value: list, writable: true, configurable: true});
+
+// A locale taken apart: language, script, region.
+// The likely script and region are known only for our eight languages.
+const likely = {en: "Latn-US", fr: "Latn-FR", pt: "Latn-BR", pl: "Latn-PL",
+de: "Latn-DE", ru: "Cyrl-RU", it: "Latn-IT", es: "Latn-ES"};
+const localekeys = ["calendar", "collation", "hourCycle", "caseFirst", "numeric", "numberingSystem"];
+class Locale {
+    constructor(tag, options) {
+        if (tag instanceof Locale) tag = tag.toString();
+        if (typeof tag != "string") throw new TypeError("First argument to Intl.Locale constructor can't be empty or missing");
+        const m = tag.match(/^([a-z]{2,3})(?:[-_]([a-z]{4}))?(?:[-_]([a-z]{2}|\d{3}))?(?:[-_].*)?$/i);
+        if (!m) throw new RangeError("Incorrect locale information provided");
+        let lang = m[1].toLowerCase(), script = m[2], region = m[3];
+        const o = (typeof options == "object" && options) || {};
+        if (o.language) lang = ("" + o.language).toLowerCase();
+        if (o.script) script = "" + o.script;
+        if (o.region) region = "" + o.region;
+        if (script) script = script[0].toUpperCase() + script.slice(1).toLowerCase();
+        if (region) region = region.toUpperCase();
+        const put = (k, v) => odp(this, k, {value: v, enumerable: true, configurable: true});
+        put("language", lang); put("script", script); put("region", region);
+        put("baseName", [lang, script, region].filter((x) => x).join("-"));
+        for (const k of localekeys) put(k, o[k] === undefined ? undefined : k == "numeric" ? !!o[k] : "" + o[k]);
+    }
+    toString() { return this.baseName; }
+    maximize() {
+        const l = likely[this.language];
+        if (!l) return new Locale(this.baseName);
+        const [s, r] = l.split("-");
+        return new Locale([this.language, this.script || s, this.region || r].join("-"));
+    }
+    minimize() {
+        const l = likely[this.language];
+        if (!l) return new Locale(this.baseName);
+        const [s, r] = l.split("-");
+        const script = this.script && this.script != s ? this.script : "";
+        const region = this.region && (this.region != r || script) ? this.region : "";
+        return new Locale([this.language, script, region].filter((x) => x).join("-"));
+    }
+}
+odp(Locale.prototype, Symbol.toStringTag, {value: "Intl.Locale", configurable: true});
+sfts(Locale);
+odp(Intl, "Locale", {value: Locale, writable: true, configurable: true});
+
+// Cut text into letters, words or sentences. This follows simple rules,
+// not the full Unicode ones, but it is right for ordinary western text.
+const cutters = {
+    // a character with the marks and joiners that ride along with it
+    grapheme: /\r\n|(?:\p{RI}\p{RI}|.)(?:[\p{M}\u200d\ufe0f\u{1f3fb}-\u{1f3ff}]|(?<=\u200d).)*/gsu,
+    // a run of letters and digits, with ' or . or , inside, or else one other character
+    word: /[\p{L}\p{N}_]+(?:['’.,:][\p{L}\p{N}_]+)*|\r\n|[ \t\u00a0]+|./gsu,
+    // up to the end punctuation, and the space that follows it
+    sentence: /.+?(?:[.!?]+["'”’)\]]*(?:\s+|$)|\n+\s*|$)/gsu
+};
+class Segments {
+    #text; #gran;
+    constructor(text, gran) { this.#text = text; this.#gran = gran; }
+    *[Symbol.iterator]() {
+        const re = new RegExp(cutters[this.#gran]);
+        let m;
+        while ((m = re.exec(this.#text))) {
+            if (!m[0]) { ++re.lastIndex; continue; }
+            const o = {segment: m[0], index: m.index, input: this.#text};
+            if (this.#gran == "word") o.isWordLike = /[\p{L}\p{N}]/u.test(m[0]);
+            yield o;
+        }
+    }
+    containing(i) {
+        i = Math.trunc(+i) || 0;
+        if (i < 0 || i >= this.#text.length) return undefined;
+        for (const o of this) if (i < o.index + o.segment.length) return o;
+    }
+}
+class Segmenter {
+    #loc; #gran;
+    constructor(locales, options) {
+        this.#loc = resolve(locales);
+        const g = options && options.granularity;
+        this.#gran = g === undefined ? "grapheme" : "" + g;
+        if (!cutters[this.#gran]) throw new RangeError("Value " + g + " out of range for Intl.Segmenter options property granularity");
+    }
+    segment(text) { return new Segments("" + text, this.#gran); }
+    resolvedOptions() { return {locale: this.#loc, granularity: this.#gran}; }
+    static supportedLocalesOf(l, o) { return supportedLocalesOf(l, o); }
+}
+odp(Segmenter.prototype, Symbol.toStringTag, {value: "Intl.Segmenter", configurable: true});
+sfts(Segmenter);
+odp(Intl, "Segmenter", {value: Segmenter, writable: true, configurable: true});
+
+// What we support, which is not much beyond the western calendar and digits.
+// Time zones are whatever the system has.
+const currencies = ["AUD", "BRL", "CAD", "CHF", "CNY", "EUR", "GBP", "INR", "JPY",
+"MXN", "PLN", "RUB", "USD"];
+odp(Intl, "supportedValuesOf", {value: function(key) {
+    switch ("" + key) {
+    case "calendar": return ["gregory"];
+    case "collation": return ["default"];
+    case "currency": return currencies.slice();
+    case "numberingSystem": return ["latn"];
+    case "unit": return [];
+    case "timeZone": {
+        const a = [];
+        for (const line of (eb$zonelist() || "").split("\n")) {
+            const f = line.split("\t");
+            if (line[0] != "#" && f[2]) a.push(f[2]);
+        }
+        if (!a.length) a.push(localZone());
+        return Array.from(new Set(a)).sort();
+    }
+    }
+    throw new RangeError("Invalid key : " + key);
+}, writable: true, configurable: true});
 odp(Intl, Symbol.toStringTag, {value: "Intl", configurable: true});
 odp(window, "Intl", {value: Intl, writable: true, configurable: true});
 
@@ -7891,6 +8400,15 @@ collapse(side) {
         r.start1 = this.start1, r.end1 = this.end1;
         r.setanc(this.anc);
         return r;
+    }
+
+    // parse html into a fragment, as though it were written at this spot
+    createContextualFragment(h) {
+        const div = document.createElement("div");
+        div.innerHTML = h;
+        const frag = document.createDocumentFragment();
+        while(div.firstChild) frag.appendChild(div.firstChild);
+        return frag;
     }
 
     cloneContents() {
@@ -11940,6 +12458,7 @@ queueMicrotask(() => this.callback([e], this));
 }
 IntersectionObserver.prototype.disconnect = eb$voidfunction
 IntersectionObserver.prototype.unobserve = eb$voidfunction
+IntersectionObserver.prototype.takeRecords = () => [];
 
 // more visual stuff. But nothing resizes in edbrowse, ever,
 // so this should be easy to stub out.

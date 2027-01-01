@@ -1113,6 +1113,13 @@ return null;
 return o;
 }
 
+// the first slot of that name in a shadow root
+function eb$slotfor(root, name) {
+    for(const t of root.querySelectorAll("slot"))
+        if((t.getAttribute("name") || "") == name) return t;
+    return null;
+}
+
 function logtime (debug, level, obj) {
 var today=new Date;
 var h=today.getHours();

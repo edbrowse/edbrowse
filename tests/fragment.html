@@ -235,6 +235,31 @@ if(div.firstElementChild != cn[0] || div.lastElementChild != cn[1]) msg += "|bad
 if(cn[0].nextElementSibling != cn[1] || cn[1].previousElementSibling != cn[0]) mnsg += "|bad element sibling";
 if(cn[0].previousElementSibling != null || cn[1].nextElementSibling != null) mnsg += "|notnull element sibling";
 
+// append and its cousins turn anything that is not a node into text
+na = document.createElement("div");
+na.append(7, null, "x", undefined, true);
+if(na.childNodes.length != 5 || na.textContent != "7nullxundefinedtrue") msg += `|append non nodes ${na.childNodes.length} ${na.textContent}`;
+na.prepend(0);
+if(na.firstChild.nodeType != 3 || na.firstChild.data != "0") msg += "|prepend number";
+na.lastChild.before(1.5);
+na.lastChild.after({toString() { return "obj"; }});
+if(na.textContent != "07nullxundefined1.5trueobj") msg += "|before after non nodes " + na.textContent;
+na.firstChild.replaceWith(9);
+if(na.firstChild.data != "9") msg += "|replaceWith number";
+
+// replaceChildren swaps everything, and with no arguments just empties
+na.replaceChildren(document.createElement("b"), "tail", 3);
+if(na.childNodes.length != 3 || na.firstChild.nodeName != "B" || na.textContent != "tail3") msg += "|replaceChildren " + na.textContent;
+rf = document.createDocumentFragment();
+rf.appendChild(document.createElement("i"));
+rf.appendChild(document.createElement("u"));
+na.replaceChildren(rf);
+if(na.childNodes.length != 2 || na.lastChild.nodeName != "U" || rf.childNodes.length != 0) msg += "|replaceChildren fragment";
+na.replaceChildren();
+if(na.childNodes.length != 0) msg += "|replaceChildren empty";
+rf.replaceChildren("x");
+if(rf.childNodes.length != 1 || rf.firstChild.data != "x") msg += "|replaceChildren on a fragment";
+
 // cloning a template brings its content along, nested templates too
 ct = document.createElement("template");
 ct2 = document.createElement("template");
