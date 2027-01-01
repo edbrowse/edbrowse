@@ -7976,10 +7976,18 @@ class MutationRecord
 swc(MutationRecord);
 
 swpv("crypto", {})
+// The bytes come from openssl, by way of eb$random; not from Math.random().
 crypto.getRandomValues = function(a) {
-if(typeof a != "object") return NULL;
-var l = a.length;
-for(var i=0; i<l; ++i) a[i] = Math.floor(Math.random()*0x100000000);
+const ok = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array,
+Int32Array, Uint32Array, BigInt64Array, BigUint64Array];
+if(!ArrayBuffer.isView(a))
+throw new TypeError("getRandomValues needs a typed array");
+if(!ok.some(c => a instanceof c))
+throw new DOMException("getRandomValues needs an integer typed array", "TypeMismatchError");
+if(a.byteLength > 65536)
+throw new DOMException("getRandomValues: more than 65536 bytes", "QuotaExceededError");
+if(!eb$random(a))
+throw new DOMException("no random bytes available", "OperationError");
 return a;
 }
 

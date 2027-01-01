@@ -12,6 +12,7 @@ This is the quickjs-ng version.
 #include <sys/utsname.h>
 
 #include "quickjs.h"
+#include <openssl/rand.h>
 
 static JSRuntime *jsrt;
 
@@ -1771,6 +1772,29 @@ static JSValue nat_logputs(JSContext * cx, JSValueConst this, int argc, JSValueC
     return JS_UNDEFINED;
 }
 
+// Fill a typed array with random bytes, for crypto.getRandomValues().
+// These come from openssl, and are fit for keys and tokens;
+// Math.random() is not. Return false if we could not get them.
+static JSValue nat_random(JSContext * cx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    size_t offset = 0, length = 0, per = 0, size = 0;
+    uint8_t *buf;
+    JSValue ab;
+    bool ok = false;
+    (void) this;
+    if (argc < 1) return JS_FALSE;
+    ab = JS_GetTypedArrayBuffer(cx, argv[0], &offset, &length, &per);
+    if (JS_IsException(ab)) {
+        JS_Release(JS_GetException(cx));
+        return JS_FALSE;
+    }
+    buf = JS_GetArrayBuffer(cx, &size, ab);
+    if (buf && offset <= size && length <= size - offset)
+        ok = (length == 0 || RAND_bytes(buf + offset, (int)length) == 1);
+    JS_Release(ab);
+    return JS_NewBool(cx, ok);
+}
+
 static JSValue nat_prompt(JSContext * cx, JSValueConst this, int argc, JSValueConst *argv)
 {
 	const char *msg = 0;
@@ -3451,6 +3475,7 @@ static const struct native_descriptor native_list[] = {
     {"eb$falsefunction",  nat_false, 0, 0},
     {"db$flags",  nat_dbf, 0, 0},
     {"logputs",  nat_logputs, 2, 0},
+    {"eb$random",  nat_random, 1, 0},
     {"prompt",  nat_prompt, 2, JS_PROP_ENUMERABLE|JS_PROP_WRITABLE|JS_PROP_CONFIGURABLE},
     {"confirm",  nat_confirm, 1, JS_PROP_ENUMERABLE|JS_PROP_WRITABLE|JS_PROP_CONFIGURABLE},
     {"color2rgb",  nat_rgb, 1, 0},
