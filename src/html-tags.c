@@ -5066,6 +5066,15 @@ So it's much more efficient to go straight to the underlying data$2.
         break;
 
     default:
+// <slot> and <dialog> have no tag action of their own, but they do have classes
+        if(stringEqualCI(t->nodeName, "slot")) {
+            domLink(t, "HTMLSlotElement", 0, 0);
+            break;
+        }
+        if(stringEqualCI(t->nodeName, "dialog")) {
+            domLink(t, "HTMLDialogElement", 0, 0);
+            break;
+        }
 // this could be a custom element
         domLink(t, t->nodeName, pc->innerParent, 8);
         break;
