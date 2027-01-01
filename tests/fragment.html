@@ -235,6 +235,22 @@ if(div.firstElementChild != cn[0] || div.lastElementChild != cn[1]) msg += "|bad
 if(cn[0].nextElementSibling != cn[1] || cn[1].previousElementSibling != cn[0]) mnsg += "|bad element sibling";
 if(cn[0].previousElementSibling != null || cn[1].nextElementSibling != null) mnsg += "|notnull element sibling";
 
+// cloning a template brings its content along, nested templates too
+ct = document.createElement("template");
+ct2 = document.createElement("template");
+ct2.content.appendChild(document.createElement("div"));
+ct.content.appendChild(ct2);
+ct.content.appendChild(document.createElement("span"));
+cc = ct.cloneNode(true);
+if(cc.content == ct.content) msg += "|cloned template shares its content";
+if(cc.content.childNodes.length != 2) msg += `|cloned template has ${cc.content.childNodes.length} children`;
+else if(cc.content.firstChild.content.childNodes.length != 1 ||
+cc.content.firstChild.content.firstChild.nodeName != "DIV") msg += "|nested template lost its div";
+else if(cc.content.lastChild.nodeName != "SPAN") msg += "|cloned template lost its span";
+if(cc.childNodes.length != 0) msg += "|cloned template has direct children";
+if(ct.content.childNodes.length != 2) msg += "|original template changed by clone";
+if(ct.cloneNode(false).content.childNodes.length != 0) msg += "|shallow clone of template has content";
+
 show.innerHTML = msg;
 } catch(e) { show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>");}
 </script>
