@@ -2114,6 +2114,14 @@ then we don't clone it. */
             }
         }
 
+        // Once a template's content has been read, its children live in that
+        // fragment, not under the template, so clone the fragment as well.
+        if (deep && !mode && node1.nodeName == "TEMPLATE" && node1.content$2) {
+            const f = clone1(node1.content$2, 0);
+            f.ownerDocument = node1.content$2.ownerDocument;
+            Object.defineProperty(node2, "content$2", {value:f});
+        }
+
         if (node2.nodeType == 1) {
             if (node2.nodeName == "FORM" ||
             node2.nodeName == "FIELDSET"             ) formReindex(node2);
