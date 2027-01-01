@@ -304,7 +304,8 @@ q1.remove();
 b.appendChild(q1);
 if(ran) msg += "script reran after relink";
 
-show.innerHTML = msg;
+show.textContent = msg;
 } catch(e) { broken = true; show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>");}
 }
 </script>
+</body>
