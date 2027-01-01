@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html>
+<body>
+<p id=show>start</p>
+<script>
+"use strict";
+// CompressionStream and DecompressionStream, in gzip, deflate and deflate-raw
+// This is a long chain of promises and no timers. Keep a timer pending
+// until the end, so that a waiting test runner knows we are not done.
+let finished = false;
+(function waiting() { if(!finished) setTimeout(waiting, 50); })();
+(async function() {
+let msg = "ok";
+try {
+const enc = new TextEncoder, dec = new TextDecoder;
+// write these chunks, close, and gather everything that comes out
+async function run(stream, chunks) {
+    const w = stream.writable.getWriter();
+    const writes = Promise.all(chunks.map((c) => w.write(c))).then(() => w.close());
+    writes.catch(() => {});
+    const r = stream.readable.getReader();
+    const parts = [];
+    for(;;) {
+        const {done, value} = await r.read();
+        if(done) break;
+        if(!(value instanceof Uint8Array)) msg += "|chunk is not a Uint8Array";
+        parts.push(value);
+    }
+    await writes;
+    let n = 0;
+    for(const p of parts) n += p.length;
+    const all = new Uint8Array(n);
+    n = 0;
+    for(const p of parts) all.set(p, n), n += p.length;
+    return all;
+}
+// does it fail, and with what
+async function fails(stream, chunks) {
+    try { await run(stream, chunks); return "no error"; }
+    catch(e) { return e.name; }
+}
+
+const known = {
+"deflate-raw": [203,72,205,201,201,87,200,64,144,0],
+"deflate": [120,218,203,72,205,201,201,87,200,64,144,0,58,46,6,125],
+"gzip": [31,139,8,0,0,0,0,0,2,255,203,72,205,201,201,87,200,64,144,0,128,136,249,229,17,0,0,0]
+};
+const long = "The quick brown fox jumps over the lazy dog. ".repeat(3000);
+// Long strings are compared with !== because quickjs-ng 0.19 gets != wrong
+// when one side was put together from large pieces.
+
+for(const f of ["gzip", "deflate", "deflate-raw"]) {
+    // data that something else compressed
+    let out = await run(new DecompressionStream(f), [new Uint8Array(known[f])]);
+    if(dec.decode(out) != "hello hello hello") msg += `|${f} known data: ${dec.decode(out)}`;
+    // the same, arriving a byte at a time, and as an ArrayBuffer
+    out = await run(new DecompressionStream(f), known[f].map((b) => new Uint8Array([b])));
+    if(dec.decode(out) != "hello hello hello") msg += `|${f} byte at a time`;
+    out = await run(new DecompressionStream(f), [new Uint8Array(known[f]).buffer]);
+    if(dec.decode(out) != "hello hello hello") msg += `|${f} from ArrayBuffer`;
+
+    // there and back
+    const z = await run(new CompressionStream(f), [enc.encode("hello "), enc.encode("hello "), enc.encode("hello")]);
+    if(f == "gzip" && (z[0] != 31 || z[1] != 139 || z[2] != 8)) msg += "|gzip header";
+    if(f == "deflate" && ((z[0] & 15) != 8 || ((z[0] << 8) | z[1]) % 31)) msg += "|deflate header";
+    out = await run(new DecompressionStream(f), [z]);
+    if(dec.decode(out) != "hello hello hello") msg += `|${f} round trip`;
+
+    // something big, which should shrink a lot and come back whole
+    const big = await run(new CompressionStream(f), [enc.encode(long)]);
+    if(big.length > long.length / 20) msg += `|${f} big only shrank to ${big.length}`;
+    out = await run(new DecompressionStream(f), [big.subarray(0, 100), big.subarray(100)]);
+    if(dec.decode(out) !== long) msg += `|${f} big round trip`;
+
+    // nothing at all
+    const none = await run(new CompressionStream(f), []);
+    if(!none.length) msg += `|${f} of nothing is empty`;
+    out = await run(new DecompressionStream(f), [none]);
+    if(out.length) msg += `|${f} nothing round trip`;
+
+    // a view into a larger buffer uses only its own part
+    const padded = new Uint8Array(known[f].length + 6);
+    padded.set(known[f], 3);
+    out = await run(new DecompressionStream(f), [padded.subarray(3, 3 + known[f].length)]);
+    if(dec.decode(out) != "hello hello hello") msg += `|${f} from subarray`;
+
+    // bad data, data cut short, and junk after the end
+    let e = await fails(new DecompressionStream(f), [new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])]);
+    if(e != "TypeError") msg += `|${f} garbage: ${e}`;
+    e = await fails(new DecompressionStream(f), [new Uint8Array(known[f].slice(0, known[f].length - 3))]);
+    if(e != "TypeError") msg += `|${f} cut short: ${e}`;
+    e = await fails(new DecompressionStream(f), [new Uint8Array(known[f].concat([0, 0]))]);
+    if(e != "TypeError") msg += `|${f} junk after: ${e}`;
+    // only bytes can be written
+    e = await fails(new CompressionStream(f), ["a string"]);
+    if(e != "TypeError") msg += `|${f} string chunk: ${e}`;
+}
+
+// the formats do not read each other
+let e = await fails(new DecompressionStream("gzip"), [new Uint8Array(known["deflate"])]);
+if(e != "TypeError") msg += "|gzip read deflate: " + e;
+
+for(const c of [CompressionStream, DecompressionStream]) {
+    try { new c("kangaroo"); msg += `|${c.name} took a bad format`; }
+    catch(e) { if(e.name != "TypeError") msg += `|${c.name} bad format threw ${e.name}`; }
+    try { new c(); msg += `|${c.name} took no format`; }
+    catch(e) { if(e.name != "TypeError") msg += `|${c.name} no format threw ${e.name}`; }
+    const s = new c("gzip");
+    if(!(s.readable instanceof ReadableStream) || !(s.writable instanceof WritableStream)) msg += `|${c.name} sides`;
+}
+
+// the usual way pages use it: pipe a blob through, and read it with Response
+const blob = new Blob([long]);
+const zipped = await new Response(blob.stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+if(zipped.byteLength < 20 || zipped.byteLength > long.length / 20) msg += "|blob pipe size " + zipped.byteLength;
+const back = await new Response(new Blob([zipped]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+if(back !== long) msg += "|blob pipe round trip";
+
+} catch(e) { msg += "|blowup " + e + " " + e.stack; }
+document.getElementById("show").textContent = msg;
+finished = true;
+})();
+</script>
+</body>
+</html>
