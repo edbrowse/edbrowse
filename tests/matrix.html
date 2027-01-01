@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html>
+<body>
+<p id=show>start</p>
+<script>
+"use strict";
+// DOMMatrix and DOMPoint, the arithmetic of css transforms
+try {
+let msg = "ok";
+// compare to six places, since sines and cosines are inexact
+function near(m, want, what) {
+    const got = Array.from(m.toFloat64Array());
+    if(got.length != want.length || got.some((x, i) => Math.abs(x - want[i]) > 1e-6))
+        msg += `|${what} ${got.map((x) => +x.toFixed(6))}`;
+}
+const I = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+
+let m = new DOMMatrix;
+near(m, I, "identity");
+if(!m.is2D || !m.isIdentity) msg += "|identity flags";
+if(m.toString() != "matrix(1, 0, 0, 1, 0, 0)") msg += "|identity string " + m;
+if(!(m instanceof DOMMatrixReadOnly)) msg += "|not read only matrix";
+if(Object.prototype.toString.call(m) != "[object DOMMatrix]") msg += "|tag";
+
+m = new DOMMatrix("none");
+if(!m.isIdentity) msg += "|none";
+m = new DOMMatrix([1, 2, 3, 4, 5, 6]);
+if(m.a != 1 || m.b != 2 || m.c != 3 || m.d != 4 || m.e != 5 || m.f != 6) msg += "|six values";
+if(m.m11 != 1 || m.m12 != 2 || m.m21 != 3 || m.m22 != 4 || m.m41 != 5 || m.m42 != 6) msg += "|six values m";
+if(!m.is2D || m.isIdentity) msg += "|six flags";
+if(m.toString() != "matrix(1, 2, 3, 4, 5, 6)") msg += "|six string " + m;
+m = new DOMMatrix("matrix(1, 2, 3, 4, 5, 6)");
+if(m.toString() != "matrix(1, 2, 3, 4, 5, 6)") msg += "|parse matrix " + m;
+m = new DOMMatrix(I);
+if(m.is2D) msg += "|sixteen values is 2D";
+if(m.toString() != "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)") msg += "|3d string " + m;
+try { new DOMMatrix([1, 2, 3]); msg += "|three values"; } catch(e) { if(e.name != "TypeError") msg += "|three values " + e.name; }
+try { new DOMMatrix("kangaroo(3)"); msg += "|bad string"; } catch(e) { if(e.name != "SyntaxError") msg += "|bad string " + e.name; }
+
+m = new DOMMatrix("translate(10px, 20px) scale(2)");
+if(m.toString() != "matrix(2, 0, 0, 2, 10, 20)") msg += "|translate scale " + m;
+near(new DOMMatrix("rotate(90deg)"), [0,1,0,0, -1,0,0,0, 0,0,1,0, 0,0,0,1], "rotate string");
+near(new DOMMatrix("translateX(5px) scaleY(3) skewX(45deg)"), [1,0,0,0, 1,3,0,0, 0,0,1,0, 5,0,0,1], "list");
+
+m = new DOMMatrix([1, 2, 3, 4, 5, 6]);
+let n = m.translate(10, 20);
+if(n == m || m.e != 5) msg += "|translate changed the original";
+if(n.toString() != "matrix(1, 2, 3, 4, 75, 106)") msg += "|translate " + n;
+if(m.scale(2, 3).toString() != "matrix(2, 4, 9, 12, 5, 6)") msg += "|scale " + m.scale(2, 3);
+if(m.scale(2).toString() != "matrix(2, 4, 6, 8, 5, 6)") msg += "|scale one " + m.scale(2);
+near(m.scale(2, 2, 1, 10, 10), [2,4,0,0, 6,8,0,0, 0,0,1,0, -35,-54,0,1], "scale origin");
+near(m.rotate(90), [3,4,0,0, -1,-2,0,0, 0,0,1,0, 5,6,0,1], "rotate");
+near(m.rotate(0, 0, 90), [3,4,0,0, -1,-2,0,0, 0,0,1,0, 5,6,0,1], "rotate z");
+near(new DOMMatrix().rotate(90, 0, 0), [1,0,0,0, 0,0,1,0, 0,-1,0,0, 0,0,0,1], "rotate x");
+near(new DOMMatrix().rotate(0, 90, 0), [0,0,-1,0, 0,1,0,0, 1,0,0,0, 0,0,0,1], "rotate y");
+near(new DOMMatrix().rotate(30, 40, 50), new DOMMatrix().rotate(0, 0, 50).rotate(0, 40, 0).rotate(30, 0, 0).toFloat64Array(), "rotate order");
+if(new DOMMatrix().rotate(90, 0, 0).is2D) msg += "|rotate x is 2D";
+near(m.skewX(45), [1,2,0,0, 4,6,0,0, 0,0,1,0, 5,6,0,1], "skewX");
+near(m.skewY(45), [4,6,0,0, 3,4,0,0, 0,0,1,0, 5,6,0,1], "skewY");
+if(m.flipX().toString() != "matrix(-1, -2, 3, 4, 5, 6)") msg += "|flipX " + m.flipX();
+if(m.flipY().toString() != "matrix(1, 2, -3, -4, 5, 6)") msg += "|flipY " + m.flipY();
+near(m.rotateFromVector(0, 1), m.rotate(90).toFloat64Array(), "rotate from vector");
+
+const k = new DOMMatrix([2, 0, 0, 3, 7, 8]);
+if(m.multiply(k).toString() != "matrix(2, 4, 9, 12, 36, 52)") msg += "|multiply " + m.multiply(k);
+n = new DOMMatrix([1, 2, 3, 4, 5, 6]);
+if(n.multiplySelf(k) != n || n.e != 36) msg += "|multiplySelf";
+n = new DOMMatrix([1, 2, 3, 4, 5, 6]);
+n.preMultiplySelf(k);
+if(n.toString() != "matrix(2, 6, 6, 12, 17, 26)") msg += "|preMultiplySelf " + n;
+if(m.multiply({a: 2, d: 3, e: 7, f: 8}).toString() != "matrix(2, 4, 9, 12, 36, 52)") msg += "|multiply plain object";
+
+near(m.inverse(), [-2,1,0,0, 1.5,-0.5,0,0, 0,0,1,0, 1,-2,0,1], "inverse");
+near(m.multiply(m.inverse()), I, "matrix times inverse");
+n = new DOMMatrix([1, 2, 2, 4, 0, 0]).inverse();
+if(!isNaN(n.a) || !isNaN(n.m44) || n.is2D) msg += "|singular inverse";
+n = new DOMMatrix([2,0,0,0, 0,4,0,0, 0,0,5,0, 1,2,3,1]).inverse();
+near(n, [0.5,0,0,0, 0,0.25,0,0, 0,0,0.2,0, -0.5,-0.5,-0.6,1], "inverse 3d");
+
+n = new DOMMatrix().translate(1, 2, 3);
+if(n.is2D || n.m43 != 3) msg += "|translate z";
+n = new DOMMatrix();
+n.setMatrixValue("scale(4)");
+if(n.a != 4 || n.d != 4) msg += "|setMatrixValue";
+n.a = 9;
+if(n.m11 != 9) msg += "|a does not set m11";
+
+// the read only matrix has no methods that change it
+const ro = new DOMMatrixReadOnly([1, 2, 3, 4, 5, 6]);
+if(ro.translateSelf || ro.invertSelf || ro.setMatrixValue) msg += "|read only matrix has Self methods";
+n = ro.translate(1, 1);
+if(!(n instanceof DOMMatrix) || n.e != 9) msg += "|read only translate";
+n = DOMMatrix.fromMatrix(ro);
+if(!(n instanceof DOMMatrix) || n.toString() != "matrix(1, 2, 3, 4, 5, 6)") msg += "|fromMatrix";
+n = DOMMatrix.fromFloat32Array(new Float32Array([1, 2, 3, 4, 5, 6]));
+if(n.f != 6) msg += "|fromFloat32Array";
+const j = m.toJSON();
+if(j.a != 1 || j.m42 != 6 || j.is2D !== true || j.isIdentity !== false) msg += "|toJSON";
+if(typeof WebKitCSSMatrix != "function") msg += "|WebKitCSSMatrix";
+
+let p = new DOMPoint(1, 2);
+if(p.x != 1 || p.y != 2 || p.z != 0 || p.w != 1) msg += "|point defaults";
+if(!(p instanceof DOMPointReadOnly)) msg += "|point class";
+let q = m.transformPoint(p);
+if(!(q instanceof DOMPoint) || q.x != 12 || q.y != 16 || q.z != 0 || q.w != 1) msg += `|transformPoint ${q.x} ${q.y} ${q.z} ${q.w}`;
+q = m.transformPoint({x: 1, y: 1});
+if(q.x != 9 || q.y != 12) msg += "|transformPoint plain object";
+q = p.matrixTransform(m);
+if(q.x != 12 || q.y != 16) msg += "|matrixTransform";
+q = DOMPoint.fromPoint({x: 3, w: 2});
+if(q.x != 3 || q.y != 0 || q.w != 2) msg += "|fromPoint";
+if(JSON.stringify(new DOMPoint(1, 2, 3, 4)) != '{"x":1,"y":2,"z":3,"w":4}') msg += "|point json";
+
+show.textContent = msg;
+} catch(e) { show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>");}
+</script>
+</body>
+</html>
