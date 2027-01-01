@@ -1850,15 +1850,9 @@ copy: ++s;
         }
     }
 
-    int nest = 0;
-
     for (d = d1; d; d = d->next) {
         bool across = true;
         uchar ec = CSS_ERROR_NONE;
-        if(d->error == CSS_ERROR_DELIM) {
-            if(d->which == '1') ++nest;
-            if(d->which == '2') --nest;
-        }
         if (d->error) continue;
         if (!d->selectors) continue; // should never happen
         for (sel = d->selectors; sel; sel = sel->next) {
