@@ -2313,7 +2313,8 @@ function structuredClone(obj, options)
 this.generalbar = {}
 Object.defineProperty(generalbar, "visible", {value:true})
 
-function cssGather(base) {
+function cssGather(base)
+{
     const shadow = (base.nodeName != "WINDOW");
     const thisfile = (shadow ? my$win() : base).eb$base;
     let css_all = "";
@@ -2341,10 +2342,35 @@ function cssGather(base) {
     if(css_all == base.last$css_all) return;
     base.last$css_all = css_all;
     Object.defineProperty(base, "last$css", {enumerable:false});
-    cssDocLoad((shadow ? -base.eb$seqno : base.eb$ctx), css_all);
+    cssDocLoad((shadow ? -base.eb$seqno : base.eb$ctx), css_all, true);
 }
 
-function makeSheets(w, all) {
+/*********************************************************************
+This function is the reverse of the above.
+Using the above, we gathered all the nodes in the tree that are style or link,
+put all the rules together, compiled them in C,
+and made the styleSheets almost as an after thought.
+Now javascript has modified those sheets. Added rules, removed rules.
+Gather the rules from the styleSheets, put them together, and pass them
+over to C for compilation.
+Do not rebuild the styleSheets from these rules; they are already built.
+*********************************************************************/
+function cssGather_r(w)
+{
+    const shadow = (w.nodeName != "WINDOW");
+    const d = !shadow ? w.document : w;
+    const ss = d.styleSheets;
+    if(!ss || !ss.length) return;
+    let all = "";
+    ss.forEach(sheet => {
+// We don't need newlines here but I insert them, to make it more readable.
+        sheet.cssRules.forEach(rule => all += rule.cssText + '\n');
+    });
+    alert(all);
+}
+
+function makeSheets(w, all)
+{
     const w0 = w;
     const d = w.nodeName == "WINDOW" ? w.document : w;
     const ss = d.styleSheets;

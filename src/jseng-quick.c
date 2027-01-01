@@ -3037,32 +3037,33 @@ static JSValue nat_css_start(JSContext * cx, JSValueConst this, int argc, JSValu
 {
 // The selection string has to be allocated - css will use it in place,
 // then free it later.
-	int32_t n;
-	const char *s;
+    int32_t n;
+    const char *s;
+    bool dosheets;
         (void) this;
         (void) argc;
-	JS_ToInt32(cx, &n, argv[0]);
-	s = JS_ToCString(cx, argv[1]);
-	cssDocLoad(n, cloneString(s));
-	JS_ReleaseString(s);
-	return JS_UNDEFINED;
+    JS_ToInt32(cx, &n, argv[0]);
+    s = JS_ToCString(cx, argv[1]);
+    dosheets = JS_ToBool(cx, argv[2]);
+    cssDocLoad(n, cloneString(s), dosheets);
+    JS_ReleaseString(s);
+    return JS_UNDEFINED;
 }
 
 // turn an array of html tags into an array of objects.
 static JSValue objectize(JSContext *cx, Tag **tlist)
 {
-	int i, j;
-	const Tag *t;
-	JSValue a = JS_NewArray(cx);
-	if(!tlist)
-		return a;
-	for (i = j = 0; (t = tlist[i]); ++i) {
-		if (!t->jslink)	// should never happen
-			continue;
-		set_array_element_object(cx, a, j, *((JSValue*)t->jv));
-		++j;
-	}
-	return a;
+    int i, j;
+    const Tag *t;
+    JSValue a = JS_NewArray(cx);
+    if(!tlist)
+        return a;
+    for (i = j = 0; (t = tlist[i]); ++i) {
+        if (!t->jslink) continue; // should never happen
+        set_array_element_object(cx, a, j, *((JSValue*)t->jv));
+        ++j;
+    }
+    return a;
 }
 
 // Turn start into a tag, or 0 if start is doc or win for the current frame.
