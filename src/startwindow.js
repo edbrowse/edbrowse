@@ -3059,7 +3059,7 @@ class HTMLScriptElement extends HTMLElement
     get defer() { return this.hasAttribute("defer"); }
     set defer(v) { if(v === false) this.removeAttribute("defer"); else this.setAttribute("defer", ""); }
     get noModule() { return this.hasAttribute("nomodule"); }
-    set noModule(v) { if(v) this.setAttribute("nomodule", ""); else this.removeAttribute("nomodule"); }
+    set noModule(v) { if(v === false) this.removeAttribute("nomodule"); else this.setAttribute("nomodule", ""); }
     get async() { return this.hasAttribute("async"); }
     set async(v) { if(v === false) this.removeAttribute("async"); else this.setAttribute("async", ""); }
 

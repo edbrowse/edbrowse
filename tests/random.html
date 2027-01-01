@@ -38,6 +38,6 @@ fails("plain array", () => crypto.getRandomValues([1, 2, 3]), "TypeError");
 fails("no argument", () => crypto.getRandomValues(), "TypeError");
 fails("data view", () => crypto.getRandomValues(new DataView(new ArrayBuffer(8))), "TypeMismatchError");
 } catch(e) { msg += "|blowup " + e; }
-document.getElementById("show").innerHTML = msg;
+show.textContent = msg;
 </script>
 </body>

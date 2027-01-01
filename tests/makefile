@@ -1,14 +1,16 @@
 # Each local check has its own process and temporary output files.
 PROGRAM ?= ../src/edbrowse
 
-checks = abort.html blob.html classlist.html collection.html custom.html dataurl.html dynamic-form.html \
-	equalnode.html intl.html nomodule.html \
-	events.html fragment.html getelem.html intersection.html module.html \
-	multiline-attribute.html mutation.html \
+checks = abort.html blob.html classlist.html collection.html custom.html \
+	dataurl.html dynamic-form.html equalnode.html events.html \
+	fragment.html getelem.html intersection.html intl.html \
+	module.html  multiline-attribute.html mutation.html \
+	nomodule.html \
 	performance-observer.html queryselector.html random.html range.html \
 	script-adds-nodes.html scriptorder.html streams.html style.html \
 	table.html timer.html unbalanced-attribute.html worker.html \
-	xhr-response.html table-render
+	xhr-response.html \
+	table-render
 ifeq ($(strip $(LOCAL)),)
 # One job runs the network checks sequentially, even under make -j.
 checks += network

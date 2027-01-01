@@ -33,7 +33,7 @@ function check() {
 if(ran.indexOf("m") < 0 && ++tries < 40) { setTimeout(check, 50); return; }
 // only d and the module should run; their order is not tested here
 if(ran.split("").sort().join("") != "dm") msg += "|ran " + ran;
-document.getElementById("show").innerHTML = msg;
+show.textContent = msg;
 }
 check();
 </script>

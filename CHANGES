@@ -19,6 +19,13 @@ Abort signals and controllers.
 
 Javascript modules.
 
+Move Blob TextEncoder URLSearchParams etc from the shared window into startwindow,
+so that people can muck with those classes, if they must.
+
+data urls in XMLHttpRequest.
+
+Intl support for English.
+
 3.8.19
 
 <div id=xyz> creates a link window.xyz to the div element,

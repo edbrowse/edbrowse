@@ -46,6 +46,6 @@ f2.appendChild(document.createElement("i"));
 if(f1.isEqualNode(f2)) msg += "|fragments differ";
 if(!document.isEqualNode(document)) msg += "|document";
 } catch(e) { msg += "|blowup " + e; }
-document.getElementById("show").innerHTML = msg;
+show.textContent = msg;
 </script>
 </body>
