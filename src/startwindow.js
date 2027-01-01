@@ -41,7 +41,9 @@ this.natok = ()=>[];
 this.eb$frameElement = function() { return this}
 this.eb$getter_cd = ()=>null;
 this.eb$getter_cw = ()=>null;
+    this.win$close = function() { };
     this.querySelector0 = () => null;
+    this.querySelectorAll = () => [];
     this.querySelector = () => null;
     this.resolveURL = (base, h) => h;
     this.eb$playAudio = ()=>null;
@@ -111,6 +113,8 @@ this.swp = function(k, v) { odp(window, k, {value:v})}
 this.swpv = function(k, v) { odp(window, k, {value:v,enumerable:true})}
 // unseen, but changeable
 this.swpc = function(k, v) { odp(window, k, {value:v, writable:true, configurable:true})}
+// visible and changeable, for the functions that pages replace
+this.swpvc = function(k, v) { odp(window, k, {value:v, enumerable:true, writable:true, configurable:true})}
 
 // establish the prototype for inheritance, then set dom$class
 // this is called as each html element is built
@@ -295,12 +299,12 @@ for(let f of ["UnsupportedError",
 "checkDownward", "simpleHtmlEscape", "appendFragment",
 "appendFragment$nm", "insertFragment", "insertFragment$nm", "checkUpward", "collection"])
     swp(f, mw$[f]);
-for(let f of ["close"])
-    swpv(f, mw$[f]);
+// this was mw$.close, which does not exist, so window.close was undefined
+swpvc("close", win$close);
 for(let f of ["scroll", "scrollTo", "scrollBy", "scrollByLines", "scrollByPages"])
-    swpv(f, mw$.eb$voidfunction);
-swpv("blur", ()=>(document.activeElement = null))
-swpv("focus", ()=>(document.activeElement = document.body))
+    swpvc(f, mw$.eb$voidfunction);
+swpvc("blur", ()=>(document.activeElement = null))
+swpvc("focus", ()=>(document.activeElement = document.body))
 swpv("self", window)
 this.print = ()=>  alert("javascript is trying to print this document")
 this.stop = ()=>  alert("javascript is trying to stop the browse process")
@@ -626,6 +630,9 @@ I hope I never do, because there is no other way.
 Object.setPrototypeOf(window, Window.prototype);
 window.toString = ()=>"[object Window]";
 
+// pages can replace the global querySelectorAll, so keep our own
+swp("eb$qsa", querySelectorAll);
+
 class Node extends EventTarget
 {
     constructor()
@@ -750,7 +757,7 @@ class Node extends EventTarget
     querySelectorAll(c, s)
     {
         const nl = new NodeList;
-        collection(nl).push(...querySelectorAll.call(this, c, s));
+        collection(nl).push(...eb$qsa.call(this, c, s));
         return nl;
     }
 
@@ -6655,7 +6662,7 @@ swp("removeEventListener", mw$.removeEventListener.bind(window))
 // importNode is the same as cloneNode, except it is copying a tree
 // of objects from another context into the current context.
 // Set the second parameter to true to indicate this.
-sdp("importNode", function(start,deep) {
+sdpc("importNode", function(start,deep) {
     return mw$.cloneNodeHelper(start,deep, 1);
 })
 
@@ -6664,7 +6671,7 @@ sdp("nodeContains", mw$.nodeContains)
 sdpc("createNodeIterator", mw$.createNodeIterator)
 sdpc("createTreeWalker", mw$.createTreeWalker)
 sdpc("eb$xml", false)
-sdp("close", eb$voidfunction)
+sdpc("close", eb$voidfunction)
 sdpc("write", eb$write)
 sdpc("writeln", eb$writeln)
 sdpc("hasFocus", eb$hasFocus)
@@ -6717,7 +6724,7 @@ if(k === step$go||typeof step$exp==='string'&&eval(step$exp)) trip = true;
 return trip ? 2 : step$l;
 }
 
-sdp("open", function() { return this })
+sdpc("open", function() { return this })
 
 /* Some visual attributes of the window.
  * These are simulations as edbrowse has no screen.
@@ -6745,7 +6752,7 @@ swpv("personalbar", mw$.generalbar)
 swp("resizable", true)
 swp("directories", false)
 if(window == top) {
-swpv("name", "unspecifiedFrame")
+swpvc("name", "unspecifiedFrame")
 } else {
 odp(window, "name", {get:function(){return frameElement.name}});
 // there is no setter here, should there be? Can we set name to something?
@@ -8084,19 +8091,19 @@ return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h
 }
 
 swpc("ra$step", 0)
-swpv("requestAnimationFrame", function(f) {
+swpvc("requestAnimationFrame", function(f) {
 // There is nothing to animate, but scripts wait for the callback.
 if(typeof f == "function") setTimeout(() => f(performance.now()), 50);
 return ++ra$step;
 })
 
-swpv("cancelAnimationFrame", eb$voidfunction)
+swpvc("cancelAnimationFrame", eb$voidfunction)
 
 // We are idle once the current script is done, so this is a short timer.
-swpv("requestIdleCallback", function(f) {
+swpvc("requestIdleCallback", function(f) {
 return setTimeout(() => f({didTimeout: false, timeRemaining: () => 50}), 1);
 })
-swpv("cancelIdleCallback", function(id) { clearTimeout(id); })
+swpvc("cancelIdleCallback", function(id) { clearTimeout(id); })
 
 // A script hands us an error that it caught, as though it were not caught.
 // It goes to the error handlers of the window, and to the log if none
@@ -11354,7 +11361,7 @@ if (!window.DOMException) {
 // don't need these any more
 
 for (const k of [
-    "swgs", "swp", "swpv", "swpc", "swpp", "scts", "sfts", "swc", "sdp",
+    "swgs", "swp", "swpv", "swpvc", "swpc", "swpp", "scts", "sfts", "swc", "sdp",
     "sdpc", "swdc", "swde"
 ]) delete window[k];
 
