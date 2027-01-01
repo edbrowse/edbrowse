@@ -1,20 +1,155 @@
-<head></head><body>
+<head><meta charset="utf-8"></head><body>
 <p id=show>start</p>
 <script>
+// Numbers, dates, plurals and lists in the languages of edbrowse.
+// Every answer here is what chrome gives; nb is the no-break space,
+// nn the narrow one, so that they can be seen in this file.
 try {
 msg = "ok";
-for(c of [Intl.NumberFormat, Intl.DateTimeFormat]) {
-if(typeof c.supportedLocalesOf != "function") { msg += "|no supportedLocalesOf"; continue; }
-r = c.supportedLocalesOf("en-US");
-if(!Array.isArray(r) || r.length != 1 || r[0] != "en-US") msg += "|one locale " + r;
-r = c.supportedLocalesOf(["en-US", "en"]);
-if(r.length != 2 || r[0] != "en-US" || r[1] != "en") msg += "|two locales " + r;
-if(c.supportedLocalesOf([]).length || c.supportedLocalesOf().length) msg += "|no locales";
-r = new c("en-US").resolvedOptions();
-if(typeof r != "object" || r.locale != "en-US" || r.numberingSystem != "latn") msg += "|resolvedOptions";
+nb = "\u00a0", nn = "\u202f";
+function is(label, got, want) { if(got !== want) msg += "|" + label + ": " + got; }
+function throws(label, f, name) {
+try { f(); msg += "|" + label + " did not throw"; }
+catch(e) { if(e.name != name) msg += "|" + label + " threw " + e.name; }
 }
-if(new Intl.NumberFormat("en-US").format(1234567) != "1,234,567") msg += "|format";
+function num(l, n, o) { return new Intl.NumberFormat(l, o).format(n); }
+function date(l, d, o) { return new Intl.DateTimeFormat(l, Object.assign({timeZone: "UTC"}, o)).format(d); }
+d1 = new Date(Date.UTC(2026, 11, 31, 14, 5, 9));
+d2 = new Date(Date.UTC(2026, 0, 5, 9, 7, 3));
+
+// the classes, with and without new
+for(c of [Intl.NumberFormat, Intl.DateTimeFormat]) {
+r = c.supportedLocalesOf(["en-US", "de"]);
+if(!Array.isArray(r) || r.join() != "en-US,de") msg += "|supportedLocalesOf " + r;
+if(c.supportedLocalesOf([]).length || c.supportedLocalesOf().length) msg += "|no locales";
+if(!(c("en-US") instanceof c) || !(new c("en-US") instanceof c)) msg += "|instanceof " + c.name;
+r = new c("de-DE").resolvedOptions();
+if(r.locale != "de-DE" || r.numberingSystem != "latn") msg += "|resolvedOptions " + c.name;
+}
+is("canonical", Intl.getCanonicalLocales(["EN-us", "de-de"]).join(), "en-US,de-DE");
+throws("bad tag", () => new Intl.NumberFormat("en_US"), "RangeError");
+throws("PluralRules without new", () => Intl.PluralRules("en"), "TypeError");
+is("time zone", typeof Intl.DateTimeFormat().resolvedOptions().timeZone, "string");
+is("tag", Object.prototype.toString.call(new Intl.NumberFormat), "[object Intl.NumberFormat]");
+
+// numbers
+is("en", num("en-US", 1234567.891), "1,234,567.891");
+is("en negative", num("en-US", -9876543.21), "-9,876,543.21");
+is("de", num("de-DE", 1234567.891), "1.234.567,891");
+is("fr", num("fr-FR", 1234567.891), "1" + nn + "234" + nn + "567,891");
+is("ru", num("ru-RU", 1234567.891), "1" + nb + "234" + nb + "567,891");
+is("pt", num("pt-BR", 1234.5), "1.234,5");
+is("pl four digits", num("pl-PL", 1234.5), "1234,5");
+is("pl five digits", num("pl-PL", 12345), "12" + nb + "345");
+is("es four digits", num("es-ES", 1234), "1234");
+is("es five digits", num("es-ES", 12345), "12.345");
+is("it four digits", num("it-IT", 1234), "1234");
+is("rounding", num("en-US", 1234.5678), "1,234.568");
+is("two places", num("en-US", 3, {minimumFractionDigits: 2, maximumFractionDigits: 2}), "3.00");
+is("no grouping", num("de-DE", 1234567.891, {useGrouping: false}), "1234567,891");
+is("significant", num("en-US", 123456.789, {maximumSignificantDigits: 3}), "123,000");
+is("sign", num("en-US", 5, {signDisplay: "always"}), "+5");
+is("integer digits", num("en-US", 5, {minimumIntegerDigits: 2}), "05");
+is("compact", [999, 1234, 12345, 1234567].map(n => num("en-US", n, {notation: "compact"})).join(" "), "999 1.2K 12K 1.2M");
+is("percent en", num("en-US", 0.256, {style: "percent"}), "26%");
+is("percent de", num("de-DE", 0.256, {style: "percent"}), "26" + nb + "%");
+is("percent fr", num("fr-FR", 0.2567, {style: "percent", maximumFractionDigits: 1}), "25,7" + nb + "%");
+is("dollars", num("en-US", 1234.5, {style: "currency", currency: "USD"}), "$1,234.50");
+is("euros en", num("en-US", -1234.5, {style: "currency", currency: "EUR"}), "-€1,234.50");
+is("euros de", num("de-DE", -1234.5, {style: "currency", currency: "EUR"}), "-1.234,50" + nb + "€");
+is("euros fr", num("fr-FR", 1234.5, {style: "currency", currency: "EUR"}), "1" + nn + "234,50" + nb + "€");
+is("dollars pt", num("pt-BR", 1234.5, {style: "currency", currency: "USD"}), "US$" + nb + "1.234,50");
+is("yen", num("en-US", 1234.5, {style: "currency", currency: "JPY"}), "¥1,235");
+throws("no currency", () => new Intl.NumberFormat("en-US", {style: "currency"}), "TypeError");
+is("number parts", new Intl.NumberFormat("de-DE", {style: "currency", currency: "EUR"}).formatToParts(-1234.5).map(p => p.type).join(),
+"minusSign,integer,group,integer,decimal,fraction,literal,currency");
+is("toLocaleString", (1234567.891).toLocaleString("de-DE"), "1.234.567,891");
+
+// dates
+is("en default", date("en-US", d1), "12/31/2026");
+is("gb default", date("en-GB", d2), "05/01/2026");
+is("de default", date("de-DE", d2), "5.1.2026");
+is("fr default", date("fr-FR", d2), "05/01/2026");
+is("pl default", date("pl-PL", d2), "5.01.2026");
+is("ru default", date("ru-RU", d2), "05.01.2026");
+is("es default", date("es-ES", d2), "5/1/2026");
+is("en full", date("en-US", d1, {dateStyle: "full"}), "Thursday, December 31, 2026");
+is("gb full", date("en-GB", d1, {dateStyle: "full"}), "Thursday, 31 December 2026");
+is("fr full", date("fr-FR", d1, {dateStyle: "full"}), "jeudi 31 décembre 2026");
+is("pt full", date("pt-BR", d1, {dateStyle: "full"}), "quinta-feira, 31 de dezembro de 2026");
+is("pl full", date("pl-PL", d1, {dateStyle: "full"}), "czwartek, 31 grudnia 2026");
+is("de full", date("de-DE", d1, {dateStyle: "full"}), "Donnerstag, 31. Dezember 2026");
+is("ru full", date("ru-RU", d1, {dateStyle: "full"}), "четверг, 31 декабря 2026 г.");
+is("it full", date("it-IT", d1, {dateStyle: "full"}), "giovedì 31 dicembre 2026");
+is("es full", date("es-ES", d1, {dateStyle: "full"}), "jueves, 31 de diciembre de 2026");
+is("en medium", date("en-US", d1, {dateStyle: "medium"}), "Dec 31, 2026");
+is("de medium", date("de-DE", d1, {dateStyle: "medium"}), "31.12.2026");
+is("en short", date("en-US", d2, {dateStyle: "short"}), "1/5/26");
+is("de short", date("de-DE", d2, {dateStyle: "short"}), "05.01.26");
+is("en long month", date("en-US", d1, {year: "numeric", month: "long", day: "numeric"}), "December 31, 2026");
+is("es short month", date("es-ES", d1, {year: "numeric", month: "short", day: "numeric"}), "31 dic 2026");
+is("en month and day", date("en-US", d1, {month: "long", day: "numeric"}), "December 31");
+is("pl month and year", date("pl-PL", d1, {month: "long", year: "numeric"}), "grudzień 2026");
+is("ru month", date("ru-RU", d1, {month: "long"}), "декабрь");
+is("de weekday", date("de-DE", d1, {weekday: "long"}), "Donnerstag");
+is("en weekday short", date("en-US", d1, {weekday: "short"}), "Thu");
+is("two digits", date("en-US", d2, {year: "numeric", month: "2-digit", day: "2-digit"}), "01/05/2026");
+is("year", date("fr-FR", d1, {year: "numeric"}), "2026");
+is("en time", date("en-US", d1, {timeStyle: "medium"}), "2:05:09 PM");
+is("en short time", date("en-US", d2, {timeStyle: "short"}), "9:07 AM");
+is("de time", date("de-DE", d2, {timeStyle: "medium"}), "09:07:03");
+is("es time", date("es-ES", d2, {timeStyle: "medium"}), "9:07:03");
+is("de hour numeric", date("de-DE", d2, {hour: "numeric", minute: "2-digit"}), "9:07");
+is("en 24 hour", date("en-US", d1, {hour: "2-digit", minute: "2-digit", hour12: false}), "14:05");
+is("fr 12 hour", date("fr-FR", d1, {hour: "numeric", minute: "2-digit", hour12: true}), "2:05 PM");
+is("en date and time", date("en-US", d1, {dateStyle: "short", timeStyle: "short"}), "12/31/26, 2:05 PM");
+is("en at", date("en-US", d1, {dateStyle: "long", timeStyle: "short"}), "December 31, 2026 at 2:05 PM");
+is("de um", date("de-DE", d1, {dateStyle: "long", timeStyle: "short"}), "31. Dezember 2026 um 14:05");
+is("fr date and time", date("fr-FR", d1, {dateStyle: "short", timeStyle: "short"}), "31/12/2026 14:05");
+is("date parts", new Intl.DateTimeFormat("en-US", {dateStyle: "long", timeStyle: "short", timeZone: "UTC"}).formatToParts(d1).map(p => p.type).join(),
+"month,literal,day,literal,year,literal,hour,literal,minute,literal,dayPeriod");
+is("toLocaleString", d1.toLocaleString("en-US", {timeZone: "UTC"}), "12/31/2026, 2:05:09 PM");
+is("toLocaleDateString", d1.toLocaleDateString("de-DE", {timeZone: "UTC"}), "31.12.2026");
+is("toLocaleTimeString", d1.toLocaleTimeString("fr-FR", {timeZone: "UTC"}), "14:05:09");
+throws("invalid date", () => new Intl.DateTimeFormat("en-US").format(new Date(NaN)), "RangeError");
+throws("style and field", () => new Intl.DateTimeFormat("en-US", {dateStyle: "short", year: "numeric"}), "TypeError");
+
+// other time zones, with and without summer time
+d3 = new Date(Date.UTC(2026, 6, 1, 12, 0, 0));
+function zone(z, d) { return new Intl.DateTimeFormat("en-GB", {timeZone: z, dateStyle: "short", timeStyle: "short"}).format(d); }
+is("new york winter", zone("America/New_York", d1), "31/12/2026, 09:05");
+is("new york summer", zone("America/New_York", d3), "01/07/2026, 08:00");
+is("tokyo", zone("Asia/Tokyo", d1), "31/12/2026, 23:05");
+is("kathmandu", zone("Asia/Kathmandu", d3), "01/07/2026, 17:45");
+is("sydney", zone("Australia/Sydney", d1), "01/01/2027, 01:05");
+throws("bad zone", () => new Intl.DateTimeFormat("en-US", {timeZone: "Mars/Olympus"}), "RangeError");
+
+// plurals
+function plural(l, list, o) { p = new Intl.PluralRules(l, o); return list.map(n => p.select(n)).join(" "); }
+is("en plural", plural("en-US", [0, 1, 2, 1.5]), "other one other other");
+is("fr plural", plural("fr-FR", [0, 1, 1.5, 2, 1000000]), "one one one other many");
+is("pl plural", plural("pl-PL", [1, 2, 5, 12, 22, 25, 1.5]), "one few many many few many other");
+is("ru plural", plural("ru-RU", [1, 2, 5, 11, 21, 22, 25]), "one few many many one few many");
+is("en ordinal", plural("en-US", [1, 2, 3, 4, 11, 12, 13, 21, 22, 23], {type: "ordinal"}), "one two few other other other other one two few");
+is("categories", new Intl.PluralRules("pl-PL").resolvedOptions().pluralCategories.join(), "one,few,many,other");
+
+// lists and sorting
+is("en list", new Intl.ListFormat("en-US").format(["a", "b", "c"]), "a, b, and c");
+is("gb list", new Intl.ListFormat("en-GB").format(["a", "b", "c"]), "a, b and c");
+is("de list", new Intl.ListFormat("de-DE").format(["a", "b", "c"]), "a, b und c");
+is("es pair", new Intl.ListFormat("es-ES").format(["a", "b"]), "a y b");
+is("fr or", new Intl.ListFormat("fr-FR", {type: "disjunction"}).format(["a", "b", "c"]), "a, b ou c");
+is("sort", ["b", "a", "Z", "é", "e"].sort(new Intl.Collator("en").compare).join(""), "abeéZ");
+is("numeric sort", ["a10", "a9", "a2"].sort(new Intl.Collator("en", {numeric: true}).compare).join(" "), "a2 a9 a10");
+is("base", new Intl.Collator("en", {sensitivity: "base"}).compare("a", "Á"), 0);
+
+// a page can replace it, or add to it
+Intl.mine = 1;
+old = Intl;
+Intl = {};
+if(Intl === old) msg += "|Intl not replaced";
+Intl = old;
 } catch(e) { msg += "|blowup " + e; }
-show.textContent = msg;
+document.getElementById("show").innerHTML = msg;
 </script>
 </body>
