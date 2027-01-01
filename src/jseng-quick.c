@@ -1806,6 +1806,110 @@ static JSValue nat_random(JSContext * cx, JSValueConst this, int argc, JSValueCo
     return JS_NewBool(cx, ok);
 }
 
+/*********************************************************************
+Time zones, for Intl.DateTimeFormat.
+The name of our own zone, like America/Denver, comes from $TZ if that is
+set, or from the link /etc/localtime, or from /etc/timezone.
+*********************************************************************/
+
+static bool zoneNameOK(const char *z)
+{
+    const char *t;
+    if (!isalphaByte(*z) || strlen(z) > 60 || strstr(z, "..")) return false;
+    for (t = z; *t; ++t)
+        if (!isalnumByte(*t) && !strchr("/_+-", *t)) return false;
+    return true;
+}
+
+static const char *localZoneName(void)
+{
+    static char zone[64];
+    static bool done;
+    const char *s;
+    char buf[400];
+    int n;
+    FILE *f;
+    if (done) return zone;
+    done = true;
+    s = getenv("TZ");
+    if (s && *s == ':') ++s;
+    if (s && *s) {
+// $TZ rules, whether it names a zone or not; /etc/localtime is not in play.
+// If it is something like UTC0, we have no name, and javascript says UTC.
+        snprintf(buf, sizeof(buf), "/usr/share/zoneinfo/%s", s);
+        if (zoneNameOK(s) && !access(buf, R_OK))
+            strcpy(zone, s);
+        return zone;
+    }
+    n = readlink("/etc/localtime", buf, sizeof(buf) - 1);
+    if (n > 0) {
+        buf[n] = 0;
+        s = strstr(buf, "zoneinfo/");
+        if (s && zoneNameOK(s + 9)) {
+            strcpy(zone, s + 9);
+            return zone;
+        }
+    }
+    f = fopen("/etc/timezone", "r");
+    if (f) {
+        if (fgets(buf, 64, f)) {
+            buf[strcspn(buf, "\r\n")] = 0;
+            if (zoneNameOK(buf)) strcpy(zone, buf);
+        }
+        fclose(f);
+    }
+    return zone;
+}
+
+static JSValue nat_timezone(JSContext * cx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    (void) this;
+    (void) argc;
+    (void) argv;
+    return JS_NewString(cx, localZoneName());
+}
+
+/*********************************************************************
+Minutes east of Greenwich for a named zone at a given time, in ms,
+or null if the system does not know that zone.
+The C library can only tell us about the zone in $TZ, so we change $TZ
+and change it back. Javascript runs in the foreground thread;
+a background thread that asked for the local time in this instant
+could see the other zone.
+*********************************************************************/
+static JSValue nat_tzoffset(JSContext * cx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    const char *z;
+    char *old;
+    char path[120];
+    double ms = 0;
+    time_t t;
+    struct tm tm;
+    long off;
+    (void) this;
+    if (argc < 2) return JS_NULL;
+    z = JS_ToCString(cx, argv[0]);
+    if (!z) return JS_NULL;
+    JS_ToFloat64(cx, &ms, argv[1]);
+    snprintf(path, sizeof(path), "/usr/share/zoneinfo/%s", z);
+    if (!zoneNameOK(z) || access(path, R_OK)) {
+        JS_ReleaseString(z);
+        return JS_NULL;
+    }
+    old = getenv("TZ");
+    if (old) old = cloneString(old);
+    setenv("TZ", z, 1);
+    tzset();
+    t = (time_t) floor(ms / 1000);
+    localtime_r(&t, &tm);
+    off = tm.tm_gmtoff;
+    if (old) setenv("TZ", old, 1); else unsetenv("TZ");
+    tzset();
+    nzFree(old);
+    JS_ReleaseString(z);
+    return JS_NewInt32(cx, (int)(off / 60));
+}
+
 static JSValue nat_prompt(JSContext * cx, JSValueConst this, int argc, JSValueConst *argv)
 {
 	const char *msg = 0;
@@ -3487,6 +3591,8 @@ static const struct native_descriptor native_list[] = {
     {"db$flags",  nat_dbf, 0, 0},
     {"logputs",  nat_logputs, 2, 0},
     {"eb$random",  nat_random, 1, 0},
+    {"eb$timezone",  nat_timezone, 0, 0},
+    {"eb$tzoffset",  nat_tzoffset, 2, 0},
     {"prompt",  nat_prompt, 2, JS_PROP_ENUMERABLE|JS_PROP_WRITABLE|JS_PROP_CONFIGURABLE},
     {"confirm",  nat_confirm, 1, JS_PROP_ENUMERABLE|JS_PROP_WRITABLE|JS_PROP_CONFIGURABLE},
     {"color2rgb",  nat_rgb, 1, 0},
