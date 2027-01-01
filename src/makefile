@@ -54,7 +54,7 @@ install_exec = $(call install_generic,$(1),$(EXECMODE),$(2))
 install_file = $(call install_generic,$(1),$(FILEMODE),$(2))
 
 # determine includes and linker flags
-DEPENDENCIES ?= libcurl odbc libpcre2-8 readline openssl
+DEPENDENCIES ?= libcurl odbc libpcre2-8 readline openssl zlib
 dependency_cflags ::= $(shell $(PKG_CONFIG) --cflags $(DEPENDENCIES))
 dependency_libs ::= $(shell $(PKG_CONFIG) --libs $(DEPENDENCIES))
 CFLAGS += -Wall -D_FILE_OFFSET_BITS=64 -Wno-trigraphs $(dependency_cflags) $(quickjs_cflags)
