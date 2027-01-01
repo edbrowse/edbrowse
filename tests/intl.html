@@ -143,6 +143,65 @@ is("sort", ["b", "a", "Z", "é", "e"].sort(new Intl.Collator("en").compare).join
 is("numeric sort", ["a10", "a9", "a2"].sort(new Intl.Collator("en", {numeric: true}).compare).join(" "), "a2 a9 a10");
 is("base", new Intl.Collator("en", {sensitivity: "base"}).compare("a", "Á"), 0);
 
+// a locale taken apart
+l = new Intl.Locale("en-latn-us");
+is("locale base", l.baseName, "en-Latn-US");
+is("locale parts", l.language + " " + l.script + " " + l.region, "en Latn US");
+is("locale string", "" + new Intl.Locale("FR-ca"), "fr-CA");
+l = new Intl.Locale("de");
+is("locale no region", l.region, undefined);
+is("locale no calendar", l.calendar, undefined);
+is("locale options", new Intl.Locale("en", {region: "GB", hourCycle: "h23"}).baseName, "en-GB");
+is("locale hourCycle", new Intl.Locale("en", {hourCycle: "h23"}).hourCycle, "h23");
+is("maximize en", "" + new Intl.Locale("en").maximize(), "en-Latn-US");
+is("maximize ru", "" + new Intl.Locale("ru").maximize(), "ru-Cyrl-RU");
+is("maximize pt-PT", "" + new Intl.Locale("pt-PT").maximize(), "pt-Latn-PT");
+is("minimize", "" + new Intl.Locale("de-Latn-DE").minimize(), "de");
+is("minimize keeps region", "" + new Intl.Locale("es-MX").minimize(), "es-MX");
+is("locale class", new Intl.Locale("it") instanceof Intl.Locale, true);
+is("locale tag", Object.prototype.toString.call(l), "[object Intl.Locale]");
+throws("locale garbage", () => new Intl.Locale("not a locale"), "RangeError");
+throws("locale missing", () => new Intl.Locale(), "TypeError");
+
+// text cut into pieces
+function seg(g, t) { return Array.from(new Intl.Segmenter("en", {granularity: g}).segment(t), (x) => x.segment).join("|"); }
+is("graphemes", seg("grapheme", "ab c"), "a|b| |c");
+is("grapheme accent", seg("grapheme", "e\u0301a"), "e\u0301|a");
+is("grapheme surrogate", seg("grapheme", "a\u{1f600}b"), "a|\u{1f600}|b");
+is("grapheme crlf", seg("grapheme", "a\r\nb"), "a|\r\n|b");
+is("grapheme default", Array.from(new Intl.Segmenter().segment("xyz")).length, 3);
+is("words", seg("word", "The quick, brown fox."), "The| |quick|,| |brown| |fox|.");
+is("word apostrophe", seg("word", "don't stop"), "don't| |stop");
+is("word number", seg("word", "costs 3.50 now"), "costs| |3.50| |now");
+w = Array.from(new Intl.Segmenter("en", {granularity: "word"}).segment("Hi, you"));
+is("word like", w.map((x) => x.isWordLike ? 1 : 0).join(""), "1001");
+is("word index", w.map((x) => x.index).join(), "0,2,3,4");
+is("word input", w[0].input, "Hi, you");
+is("sentences", seg("sentence", "One two. Three four! Five?"), "One two. |Three four! |Five?");
+is("sentence no end", seg("sentence", "no end here"), "no end here");
+is("sentence empty", seg("sentence", ""), "");
+sg = new Intl.Segmenter("fr", {granularity: "word"});
+is("segmenter options", sg.resolvedOptions().locale + " " + sg.resolvedOptions().granularity, "fr word");
+c = sg.segment("un deux").containing(4);
+is("containing", c.segment + " " + c.index, "deux 3");
+is("containing outside", sg.segment("un deux").containing(99), undefined);
+is("no grapheme isWordLike", "isWordLike" in Array.from(new Intl.Segmenter().segment("a"))[0], false);
+throws("segmenter garbage", () => new Intl.Segmenter("en", {granularity: "kangaroo"}), "RangeError");
+
+// what is supported
+z = Intl.supportedValuesOf("timeZone");
+is("zones is array", Array.isArray(z), true);
+if(z.length > 1) {
+    is("zones has Tokyo", z.includes("Asia/Tokyo"), true);
+    is("zones has Berlin", z.includes("Europe/Berlin"), true);
+    is("zones sorted", z.join() == z.slice().sort().join(), true);
+    is("zones unique", new Set(z).size, z.length);
+}
+is("calendars", Intl.supportedValuesOf("calendar").includes("gregory"), true);
+is("currencies", Intl.supportedValuesOf("currency").includes("EUR"), true);
+is("numbering", Intl.supportedValuesOf("numberingSystem").includes("latn"), true);
+throws("supportedValuesOf garbage", () => Intl.supportedValuesOf("kangaroo"), "RangeError");
+
 // a page can replace it, or add to it
 Intl.mine = 1;
 old = Intl;
