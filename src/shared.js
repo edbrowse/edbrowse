@@ -2355,8 +2355,10 @@ Gather the rules from the styleSheets, put them together, and pass them
 over to C for compilation.
 Do not rebuild the styleSheets from these rules; they are already built.
 *********************************************************************/
-function cssGather_r(w)
+function cssGather_r(ruleset)
 {
+    const w = ruleset.eb$owner;
+    if(!w) return;
     const shadow = (w.nodeName != "WINDOW");
     const d = !shadow ? w.document : w;
     const ss = d.styleSheets;
@@ -2366,7 +2368,7 @@ function cssGather_r(w)
 // We don't need newlines here but I insert them, to make it more readable.
         sheet.cssRules.forEach(rule => all += rule.cssText + '\n');
     });
-    alert(all);
+    cssDocLoad((shadow ? -w.eb$seqno : w.eb$ctx), all, false);
 }
 
 function makeSheets(w, all)

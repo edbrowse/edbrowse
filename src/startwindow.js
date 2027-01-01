@@ -4861,8 +4861,11 @@ insertRule(r, idx)
 {
     let list = this.cssRules;
     (typeof idx == "number" && idx >= 0 && idx <= list.length || (idx = 0));
-    if (idx == list.length) list.push(r);
-    else list.splice(idx, 0, r);
+    const z = new CSSRule;
+    z.cssText = r;
+    if (idx == list.length) list.push(z);
+    else list.splice(idx, 0, z);
+    mw$.cssGather_r(this);
     return idx;
 }
 
@@ -4872,6 +4875,7 @@ deleteRule(idx)
     idx = (idx === undefined ? 0 : idx >>> 0);
     if (idx >= list.length) throw new DOMException("no rule at index " + idx, "IndexSizeError");
     list.splice(idx, 1);
+    mw$.cssGather_r(this);
 }
 
 removeRule(idx) { this.deleteRule(idx); }

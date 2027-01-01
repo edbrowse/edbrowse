@@ -294,7 +294,7 @@ try { sr.deleteRule(5); msg += "|deleteRule out of range"; }
 catch(e) { if(e.name != "IndexSizeError") msg += "|deleteRule threw " + e.name; }
 
 // put the root style node back to border black
-rootstyle.textContent = "p {border: 1px solid black;} td { marginTop:7} th {marginTop:8}";
+rootstyle.textContent = "p {border: 1px solid black;} td { margin-top:7px} th {margin-top:8px}";
 // this simple change to the node rebuilds the style sheets - the previous cssRules is lost
 if(root.styleSheets.length != 1 || root.styleSheets[0] == sr) msg += "|rebuild of styleSheets";
 sr = root.styleSheets[0];
@@ -309,8 +309,10 @@ if(sr.cssRules.length != 2 || sr.cssRules[1].cssText.substr(0,4) != "th {") msg 
 if(rootstyle.textContent.substr(0,3) != "p {") msg += `|style node changed to ${rootstyle.textContent} after deleteRule`;
 // look again at paragraph border
 s6 = getComputedStyle(rootp);
-// it is none in chrome, because the rule is gone, but solid in edbrowse,
-// because we didn't recalculate. Not yet implemented.
+if(s6.borderStyle != "none") msg += `|wrong s6 borderStyle after deleting the solid rule ${s6.borderStyle}`;
+sr.insertRule("p {margin-bottom:17px}", 1);
+s6 = getComputedStyle(rootp);
+if(s6.marginBottom != "17px") msg += `|wrong s6 marginBottom after inserting the 17 rule ${s6.marginBottom}`;
 
 show.textContent = msg;
 } catch(e) { show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>");}
