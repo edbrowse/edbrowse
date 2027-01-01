@@ -1869,6 +1869,27 @@ static JSValue nat_timezone(JSContext * cx, JSValueConst this, int argc, JSValue
     return JS_NewString(cx, localZoneName());
 }
 
+// The system's table of time zones, as text, one zone per line,
+// with the name in the third tab separated field. Null if there is none.
+static JSValue nat_zonelist(JSContext * cx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    FILE *f = fopen("/usr/share/zoneinfo/zone.tab", "r");
+    char *buf;
+    size_t n;
+    JSValue v;
+    (void) this;
+    (void) argc;
+    (void) argv;
+    if(!f) return JS_NULL;
+// this file is about 20K; refuse anything silly
+    buf = allocMem(200000);
+    n = fread(buf, 1, 200000, f);
+    fclose(f);
+    v = JS_NewStringLen(cx, buf, n);
+    nzFree(buf);
+    return v;
+}
+
 /*********************************************************************
 Minutes east of Greenwich for a named zone at a given time, in ms,
 or null if the system does not know that zone.
@@ -3403,7 +3424,17 @@ cleaning up when we really want to run all the finalizers */
                     debugPrint(3, "exec %s%s for context %d job %d",
                     job_type, pbool, cf->gsn, jj);
             } else debugPrint(3, "deleting %s because of freeing context %d", job_type, cf->gsn);
-            if(error_msg) JS_ReleaseString(error_msg);
+            if(error_msg) {
+// the message alone seldom says where, so show the stack as well
+                const char *stack;
+                v = JS_GetPropertyStr(ctx, e->argv[4], "stack");
+                if(JS_IsString(v) && (stack = JS_ToCString(ctx, v))) {
+                    if(*stack) debugPrint(3, "%s", stack);
+                    JS_ReleaseString(stack);
+                }
+                JS_Release(v);
+                JS_ReleaseString(error_msg);
+            }
         }
 
         list_del(&e->link);
@@ -3594,6 +3625,7 @@ static const struct native_descriptor native_list[] = {
     {"eb$random",  nat_random, 1, 0},
     {"eb$timezone",  nat_timezone, 0, 0},
     {"eb$tzoffset",  nat_tzoffset, 2, 0},
+    {"eb$zonelist",  nat_zonelist, 0, 0},
     {"prompt",  nat_prompt, 2, JS_PROP_ENUMERABLE|JS_PROP_WRITABLE|JS_PROP_CONFIGURABLE},
     {"confirm",  nat_confirm, 1, JS_PROP_ENUMERABLE|JS_PROP_WRITABLE|JS_PROP_CONFIGURABLE},
     {"color2rgb",  nat_rgb, 1, 0},
