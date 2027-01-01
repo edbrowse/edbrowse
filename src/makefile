@@ -67,6 +67,10 @@ EDBR_JS_ASSETS = shared.js startwindow.js demin.js
 # If EBDEBUG is set to on, or a non-empty string, build with debug flags and
 # don't strip executables.
 STRIP = -s
+# The macOS linker calls -s obsolete; -x strips just as much.
+ifeq ($(shell uname),Darwin)
+	STRIP = -Wl,-x
+endif
 ifneq ($(EBDEBUG),)
 	CFLAGS += -g -ggdb
 	STRIP =
