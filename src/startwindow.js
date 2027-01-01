@@ -6771,7 +6771,613 @@ toString: function() {  return "Sorry, edbrowse does not maintain a browsing his
 })
 
 swp("CSS", mw$.CSS)
-swp("Intl", mw$.Intl)
+/*********************************************************************
+Intl, our own, since quickjs has none.
+Numbers, dates, plural rules, lists and collation, for the languages that
+edbrowse itself speaks: en fr pt pl de ru it es.
+The default locale is navigator.language, which comes from $LANG.
+A page can ask for another locale; if it is not one of ours we fall back
+to the default, as a browser does.
+Dates are gregorian, and digits are latin.
+Not here: RelativeTimeFormat, DisplayNames, Segmenter, Locale.
+This is per window, not in shared.js, so that a page can add to it or
+replace it, and so that the arrays it returns belong to the page.
+*********************************************************************/
+;(function() {
+const sp = (s) => s.split("|");
+const NB = "\u00a0", NN = "\u202f";
+// Patterns: D day, M month number, MMM short name, MMMM name, MMMMn the
+// nominative name where that differs, Y year, W weekday; DD MM YY two digits.
+// cur: where the currency symbol goes. min2: 1234 is not grouped.
+// hh: the hour has two digits on a 24 hour clock.
+const LD = {
+en: {dec: ".", grp: ",", pct: "%", cur: "p", and: ", and ", and2: " and ", or: ", or ", or2: " or ",
+num: "{M}/{D}/{Y}", short: "{M}/{D}/{YY}", med: "{MMM} {D}, {Y}",
+long: "{MMMM} {D}, {Y}", full: "{W}, {MMMM} {D}, {Y}", md: "{MMMM} {D}", my: "{MMMM} {Y}",
+wmd: "{W}, {MMMM} {D}", h12: true, hh: false, join: ", ", at: " at ",
+months: sp("January|February|March|April|May|June|July|August|September|October|November|December"),
+mshort: sp("Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"),
+days: sp("Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday"),
+dshort: sp("Sun|Mon|Tue|Wed|Thu|Fri|Sat")},
+fr: {dec: ",", grp: NN, pct: NB + "%", cur: "s", sym: {USD: "$US", JPY: "JPY"}, and: " et ", and2: " et ", or: " ou ", or2: " ou ",
+num: "{DD}/{MM}/{Y}", short: "{DD}/{MM}/{Y}", med: "{D} {MMM} {Y}",
+long: "{D} {MMMM} {Y}", full: "{W} {D} {MMMM} {Y}", md: "{D} {MMMM}", my: "{MMMM} {Y}",
+wmd: "{W} {D} {MMMM}", h12: false, hh: true, join: " ", join2: ", ", at: " à ",
+months: sp("janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre"),
+mshort: sp("janv.|févr.|mars|avr.|mai|juin|juil.|août|sept.|oct.|nov.|déc."),
+days: sp("dimanche|lundi|mardi|mercredi|jeudi|vendredi|samedi"),
+dshort: sp("dim.|lun.|mar.|mer.|jeu.|ven.|sam.")},
+pt: {dec: ",", grp: ".", pct: "%", cur: "pn", sym: {USD: "US$", JPY: "JP¥"}, and: " e ", and2: " e ", or: " ou ", or2: " ou ",
+num: "{DD}/{MM}/{Y}", short: "{DD}/{MM}/{Y}", med: "{D} de {MMM} de {Y}",
+long: "{D} de {MMMM} de {Y}", full: "{W}, {D} de {MMMM} de {Y}", md: "{D} de {MMMM}", my: "{MMMM} de {Y}",
+wmd: "{W}, {D} de {MMMM}", h12: false, hh: true, join: ", ", at: " às ",
+months: sp("janeiro|fevereiro|março|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro"),
+mshort: sp("jan.|fev.|mar.|abr.|mai.|jun.|jul.|ago.|set.|out.|nov.|dez."),
+days: sp("domingo|segunda-feira|terça-feira|quarta-feira|quinta-feira|sexta-feira|sábado"),
+dshort: sp("dom.|seg.|ter.|qua.|qui.|sex.|sáb.")},
+pl: {dec: ",", grp: NB, pct: "%", cur: "s", min2: true, sym: {USD: "USD", JPY: "JPY"}, and: " i ", and2: " i ", or: " lub ", or2: " lub ",
+num: "{D}.{MM}.{Y}", short: "{D}.{MM}.{Y}", med: "{D} {MMM} {Y}",
+long: "{D} {MMMM} {Y}", full: "{W}, {D} {MMMM} {Y}", md: "{D} {MMMM}", my: "{MMMMn} {Y}",
+wmd: "{W}, {D} {MMMM}", h12: false, hh: true, join: ", ", at: " ",
+months: sp("stycznia|lutego|marca|kwietnia|maja|czerwca|lipca|sierpnia|września|października|listopada|grudnia"),
+mnom: sp("styczeń|luty|marzec|kwiecień|maj|czerwiec|lipiec|sierpień|wrzesień|październik|listopad|grudzień"),
+mshort: sp("sty|lut|mar|kwi|maj|cze|lip|sie|wrz|paź|lis|gru"),
+days: sp("niedziela|poniedziałek|wtorek|środa|czwartek|piątek|sobota"),
+dshort: sp("niedz.|pon.|wt.|śr.|czw.|pt.|sob.")},
+de: {dec: ",", grp: ".", pct: NB + "%", cur: "s", and: " und ", and2: " und ", or: " oder ", or2: " oder ",
+num: "{D}.{M}.{Y}", short: "{DD}.{MM}.{YY}", med: "{DD}.{MM}.{Y}",
+long: "{D}. {MMMM} {Y}", full: "{W}, {D}. {MMMM} {Y}", md: "{D}. {MMMM}", my: "{MMMM} {Y}",
+wmd: "{W}, {D}. {MMMM}", h12: false, hh: true, join: ", ", at: " um ",
+months: sp("Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember"),
+mshort: sp("Jan.|Feb.|März|Apr.|Mai|Juni|Juli|Aug.|Sept.|Okt.|Nov.|Dez."),
+days: sp("Sonntag|Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag"),
+dshort: sp("So|Mo|Di|Mi|Do|Fr|Sa")},
+ru: {dec: ",", grp: NB, pct: NB + "%", cur: "s", and: " и ", and2: " и ", or: " или ", or2: " или ",
+num: "{DD}.{MM}.{Y}", short: "{DD}.{MM}.{Y}", med: "{D} {MMM} {Y}" + " г.",
+long: "{D} {MMMM} {Y}" + " г.", full: "{W}, {D} {MMMM} {Y}" + " г.", md: "{D} {MMMM}", my: "{MMMMn} {Y}" + " г.",
+wmd: "{W}, {D} {MMMM}", h12: false, hh: true, join: ", ", at: " в ",
+months: sp("января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря"),
+mnom: sp("январь|февраль|март|апрель|май|июнь|июль|август|сентябрь|октябрь|ноябрь|декабрь"),
+mshort: sp("янв.|февр.|мар.|апр.|мая|июн.|июл.|авг.|сент.|окт.|нояб.|дек."),
+days: sp("воскресенье|понедельник|вторник|среда|четверг|пятница|суббота"),
+dshort: sp("вс|пн|вт|ср|чт|пт|сб")},
+it: {dec: ",", grp: ".", pct: "%", cur: "s", min2: true, sym: {USD: "USD", JPY: "JPY"}, and: " e ", and2: " e ", or: " o ", or2: " o ",
+num: "{DD}/{MM}/{Y}", short: "{DD}/{MM}/{YY}", med: "{D} {MMM} {Y}",
+long: "{D} {MMMM} {Y}", full: "{W} {D} {MMMM} {Y}", md: "{D} {MMMM}", my: "{MMMM} {Y}",
+wmd: "{W} {D} {MMMM}", h12: false, hh: true, join: ", ", at: " alle ore ",
+months: sp("gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre"),
+mshort: sp("gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic"),
+days: sp("domenica|lunedì|martedì|mercoledì|giovedì|venerdì|sabato"),
+dshort: sp("dom|lun|mar|mer|gio|ven|sab")},
+es: {dec: ",", grp: ".", pct: NB + "%", cur: "s", min2: true, sym: {USD: "US$", JPY: "JPY"}, ampm: ["a. m.", "p. m."], and: " y ", and2: " y ", or: " o ", or2: " o ",
+num: "{D}/{M}/{Y}", short: "{D}/{M}/{YY}", med: "{D} {MMM} {Y}",
+long: "{D} de {MMMM} de {Y}", full: "{W}, {D} de {MMMM} de {Y}", md: "{D} de {MMMM}", my: "{MMMM} de {Y}",
+wmd: "{W}, {D} de {MMMM}", h12: false, hh: false, join: ", ", at: " a las ",
+months: sp("enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre"),
+mshort: sp("ene|feb|mar|abr|may|jun|jul|ago|sept|oct|nov|dic"),
+days: sp("domingo|lunes|martes|miércoles|jueves|viernes|sábado"),
+dshort: sp("dom|lun|mar|mié|jue|vie|sáb")},
+};
+// British English, and the countries that write dates the same way
+const GB = Object.assign({}, LD.en, {
+num: "{DD}/{MM}/{Y}", short: "{DD}/{MM}/{Y}", med: "{D} {MMM} {Y}",
+long: "{D} {MMMM} {Y}", full: "{W}, {D} {MMMM} {Y}", md: "{D} {MMMM}",
+wmd: "{W} {D} {MMMM}", h12: false, hh: true, sym: {USD: "US$", JPY: "JP¥"}, ampm: ["am", "pm"],
+and: " and ", or: " or ",
+mshort: sp("Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept|Oct|Nov|Dec")});
+const SYM = {USD: "$", EUR: "€", GBP: "£", JPY: "¥", BRL: "R$", PLN: "zł", RUB: "₽",
+CAD: "CA$", AUD: "A$", MXN: "MX$", CNY: "CN¥", INR: "₹", KRW: "₩", CHF: "CHF"};
+const NOFRAC = {JPY: 1, KRW: 1, CLP: 1, ISK: 1, HUF: 0, VND: 1};
+
+// "en_US" is not a tag; "en-US" and "en-us" and "en" are.
+function canon(tag) {
+    if (typeof tag != "string" && !(tag && typeof tag == "object"))
+        throw new TypeError("a locale is a string");
+    tag = String(tag);
+    if (!/^[a-z]{2,3}(-[a-z0-9]{1,8})*$/i.test(tag))
+        throw new RangeError("Incorrect locale information provided");
+    return tag.split("-").map((p, i) => i == 0 ? p.toLowerCase() :
+    p.length == 2 ? p.toUpperCase() :
+    p.length == 4 ? p[0].toUpperCase() + p.slice(1).toLowerCase() : p.toLowerCase()).join("-");
+}
+function list(locales) {
+    if (locales === undefined) return [];
+    if (typeof locales == "string") return [canon(locales)];
+    if (locales === null || typeof locales != "object") throw new TypeError("locales is not a list");
+    if (typeof locales[Symbol.iterator] != "function") return [canon(locales)];
+    return Array.from(new Set(Array.from(locales, canon)));
+}
+// without the unicode extension, en-US-u-hc-h23
+const bare = (tag) => tag.replace(/-u(-[a-z0-9]{2,8})+/, "");
+const ours = (tag) => LD.hasOwnProperty(tag.split("-")[0]);
+function fallback() {
+    let tag = "en-US";
+    try { tag = canon(navigator.language); } catch(e) { }
+    if (tag == "en") tag = "en-US";
+    return ours(tag) ? tag : "en-US";
+}
+function resolve(locales) {
+    for (const t of list(locales)) if (ours(t)) return bare(t);
+    return fallback();
+}
+function data(tag) {
+    const p = tag.split("-");
+    if (p[0] == "en" && /^(GB|IE|AU|NZ|ZA|IN)$/.test(p[p.length - 1])) return GB;
+    return LD[p[0]];
+}
+function supportedLocalesOf(locales) { return list(locales).filter(ours); }
+function opt(o, name, values, dflt) {
+    let v = o[name];
+    if (v === undefined) return dflt;
+    v = String(v);
+    if (values && values.indexOf(v) < 0)
+        throw new RangeError(`Value ${v} out of range for Intl options property ${name}`);
+    return v;
+}
+function numopt(o, name, min, max, dflt) {
+    let v = o[name];
+    if (v === undefined) return dflt;
+    v = Number(v);
+    if (!(v >= min && v <= max)) throw new RangeError(name + " value is out of range.");
+    return Math.floor(v);
+}
+const join = (parts) => parts.map(p => p.value).join("");
+// Each of these can be called with or without new.
+function make(cls, args) { return new cls(...args); }
+
+// Numbers
+
+class NumberFormat {
+    #o; #d;
+    constructor(locales, options) {
+        const o = options === undefined ? {} : Object(options);
+        const locale = resolve(locales);
+        const style = opt(o, "style", ["decimal", "percent", "currency", "unit"], "decimal");
+        let currency = opt(o, "currency");
+        if (currency !== undefined) {
+            if (!/^[a-z]{3}$/i.test(currency)) throw new RangeError("Invalid currency code : " + currency);
+            currency = currency.toUpperCase();
+        }
+        if (style == "currency" && !currency) throw new TypeError("Currency code is required with currency style.");
+        const cfrac = NOFRAC[currency] ? 0 : 2;
+        const r = {locale, numberingSystem: "latn", style};
+        if (style == "currency") {
+            r.currency = currency;
+            r.currencyDisplay = opt(o, "currencyDisplay", ["code", "symbol", "narrowSymbol", "name"], "symbol");
+        }
+        r.minimumIntegerDigits = numopt(o, "minimumIntegerDigits", 1, 21, 1);
+        const notation = opt(o, "notation", ["standard", "scientific", "engineering", "compact"], "standard");
+        const minsd = o.minimumSignificantDigits, maxsd = o.maximumSignificantDigits;
+        if (minsd !== undefined || maxsd !== undefined) {
+            r.minimumSignificantDigits = numopt(o, "minimumSignificantDigits", 1, 21, 1);
+            r.maximumSignificantDigits = numopt(o, "maximumSignificantDigits", r.minimumSignificantDigits, 21, 21);
+        } else {
+            const dmin = style == "currency" ? cfrac : 0;
+            const dmax = style == "currency" ? cfrac : style == "percent" ? 0 : 3;
+            let min = numopt(o, "minimumFractionDigits", 0, 100, undefined);
+            let max = numopt(o, "maximumFractionDigits", 0, 100, undefined);
+            if (min === undefined) min = Math.min(dmin, max === undefined ? dmin : max);
+            if (max === undefined) max = Math.max(dmax, min);
+            if (min > max) throw new RangeError("maximumFractionDigits value is out of range.");
+            r.minimumFractionDigits = min, r.maximumFractionDigits = max;
+        }
+        const g = o.useGrouping;
+        r.useGrouping = g === undefined ? "auto" : (g === false || g === "false") ? false : g === true ? "always" : String(g);
+        r.notation = notation;
+        if (notation == "compact") r.compactDisplay = opt(o, "compactDisplay", ["short", "long"], "short");
+        r.signDisplay = opt(o, "signDisplay", ["auto", "never", "always", "exceptZero", "negative"], "auto");
+        this.#o = r, this.#d = data(locale);
+    }
+    resolvedOptions() { return Object.assign({}, this.#o); }
+    formatToParts(n) {
+        const o = this.#o, d = this.#d, parts = [];
+        let x = typeof n == "bigint" ? Number(n) : Number(n);
+        const neg = x < 0 || Object.is(x, -0);
+        x = Math.abs(x);
+        let digits = [], suffix = "";
+        if (isNaN(x)) digits.push({type: "nan", value: "NaN"});
+        else if (x == Infinity) digits.push({type: "infinity", value: "∞"});
+        else {
+            if (o.style == "percent") x *= 100;
+            let min = o.minimumFractionDigits, max = o.maximumFractionDigits;
+            // 1.2K and 12K and 123K, in English only; other languages get the whole number
+            if (o.notation == "compact" && d === LD.en || o.notation == "compact" && d === GB) {
+                const k = x >= 1e12 ? 4 : x >= 1e9 ? 3 : x >= 1e6 ? 2 : x >= 1e3 ? 1 : 0;
+                if (k) {
+                    x /= Math.pow(1000, k), suffix = " KMBT"[k];
+                    min = 0, max = x < 10 ? 1 : 0;
+                    if (Number(x.toFixed(max)) >= 1000 && k < 4) x /= 1000, suffix = " KMBT"[k + 1], max = 1;
+                } else min = 0, max = 0;
+            }
+            if (o.maximumSignificantDigits !== undefined) {
+                if (x) {
+                    x = Number(x.toPrecision(o.maximumSignificantDigits));
+                    const e = Math.floor(Math.log10(x));
+                    max = Math.max(0, Math.min(100, o.maximumSignificantDigits - 1 - e));
+                    min = Math.max(0, Math.min(max, o.minimumSignificantDigits - 1 - e));
+                } else min = o.minimumSignificantDigits - 1, max = min;
+            }
+            let s = x < 1e21 ? x.toFixed(max) : BigInt(x).toString();
+            let [ip, fp = ""] = s.split(".");
+            while (fp.length > min && fp.endsWith("0")) fp = fp.slice(0, -1);
+            ip = ip.padStart(o.minimumIntegerDigits, "0");
+            let grouped = o.useGrouping !== false && ip.length > 3;
+            if (grouped && ip.length == 4 && (d.min2 || o.useGrouping == "min2") && o.useGrouping != "always") grouped = false;
+            if (grouped) {
+                const head = ip.length % 3 || 3;
+                digits.push({type: "integer", value: ip.slice(0, head)});
+                for (let i = head; i < ip.length; i += 3)
+                    digits.push({type: "group", value: d.grp}, {type: "integer", value: ip.slice(i, i + 3)});
+            } else digits.push({type: "integer", value: ip});
+            if (fp) digits.push({type: "decimal", value: d.dec}, {type: "fraction", value: fp});
+            if (suffix) digits.push({type: "compact", value: suffix});
+        }
+        const zero = !neg && x == 0 || isNaN(x);
+        const sd = o.signDisplay;
+        if (neg && sd != "never" && !(sd == "exceptZero" && x == 0) && !(sd == "negative" && x == 0))
+            parts.push({type: "minusSign", value: "-"});
+        else if (!neg && (sd == "always" || sd == "exceptZero" && !zero))
+            parts.push({type: "plusSign", value: "+"});
+        let sym;
+        if (o.style == "currency")
+            sym = o.currencyDisplay == "code" || o.currencyDisplay == "name" ? o.currency :
+            (d.sym && d.sym[o.currency] || SYM[o.currency] || o.currency);
+        if (sym && d.cur[0] == "p") {
+            parts.push({type: "currency", value: sym});
+            if (d.cur == "pn" || o.currencyDisplay == "code" || /[A-Za-z]$/.test(sym) && sym.length > 2)
+                parts.push({type: "literal", value: NB});
+        }
+        parts.push(...digits);
+        if (o.style == "percent") {
+            if (d.pct.length > 1) parts.push({type: "literal", value: d.pct[0]});
+            parts.push({type: "percentSign", value: "%"});
+        }
+        if (sym && d.cur[0] == "s")
+            parts.push({type: "literal", value: NB}, {type: "currency", value: sym});
+        return parts;
+    }
+    format(n) { return join(this.formatToParts(n)); }
+}
+
+// Dates
+
+// our own zone, like America/Denver; this comes from the system
+// If it has no name, as when TZ=EST5EDT, then Etc/GMT+5 says as much as we know.
+function localZone() {
+    const z = eb$timezone();
+    if (z) return z;
+    const m = new Date().getTimezoneOffset();
+    return m && m % 60 == 0 ? "Etc/GMT" + (m > 0 ? "+" : "-") + Math.abs(m) / 60 : "UTC";
+}
+const isUTC = (z) => /^(utc|gmt|etc\/utc|etc\/gmt|z)$/i.test(z);
+// minutes east of Greenwich, for this zone at this time
+function offset(zone, local, ms) {
+    if (local) return -new Date(ms).getTimezoneOffset();
+    if (isUTC(zone)) return 0;
+    const m = eb$tzoffset(zone, ms);
+    return m === null ? 0 : m;
+}
+function gmt(minutes) {
+    if (!minutes) return "UTC";
+    const a = Math.abs(minutes), h = Math.floor(a / 60), m = a % 60;
+    return "GMT" + (minutes < 0 ? "-" : "+") + h + (m ? ":" + String(m).padStart(2, "0") : "");
+}
+const STYLES = ["full", "long", "medium", "short"];
+const DFIELDS = ["weekday", "year", "month", "day"], TFIELDS = ["hour", "minute", "second"];
+
+class DateTimeFormat {
+    #o; #d; #local; #padh;
+    // need: "date", "time" or "any"; dflt: "date", "time" or "all".
+    // These are for Date.toLocaleString and friends.
+    constructor(locales, options, need = "any", dflt = "date") {
+        const o = options === undefined ? {} : Object(options);
+        const locale = resolve(locales);
+        const r = {locale, calendar: "gregory", numberingSystem: "latn"};
+        let zone = o.timeZone;
+        this.#local = zone === undefined;
+        if (zone === undefined) zone = localZone();
+        else {
+            zone = String(zone);
+            if (isUTC(zone)) zone = "UTC";
+            else if (eb$tzoffset(zone, 0) === null)
+                throw new RangeError("Invalid time zone specified: " + zone);
+        }
+        r.timeZone = zone;
+        if (o.hour12 !== undefined) r.hour12 = !!o.hour12;
+        else {
+            const hc = opt(o, "hourCycle", ["h11", "h12", "h23", "h24"]);
+            if (hc) r.hour12 = hc == "h11" || hc == "h12";
+        }
+        const names = ["narrow", "short", "long"], nums = ["2-digit", "numeric"];
+        r.weekday = opt(o, "weekday", names);
+        r.year = opt(o, "year", nums);
+        r.month = opt(o, "month", nums.concat(names));
+        r.day = opt(o, "day", nums);
+        r.hour = opt(o, "hour", nums);
+        r.minute = opt(o, "minute", nums);
+        r.second = opt(o, "second", nums);
+        r.timeZoneName = opt(o, "timeZoneName", ["short", "long", "shortOffset", "longOffset", "shortGeneric", "longGeneric"]);
+        r.dateStyle = opt(o, "dateStyle", STYLES);
+        r.timeStyle = opt(o, "timeStyle", STYLES);
+        const hasd = DFIELDS.some(f => r[f]), hast = TFIELDS.some(f => r[f]);
+        // 09:07 for a time style or the default time, but 9:07 for hour: "numeric"
+        this.#padh = !r.hour;
+        if ((r.dateStyle || r.timeStyle) && (hasd || hast || r.timeZoneName))
+            throw new TypeError("Can't set option when dateStyle or timeStyle is used");
+        if (!r.dateStyle && !r.timeStyle) {
+            const wantd = need == "date" ? !hasd : need == "any" ? !hasd && !hast : false;
+            const wantt = need == "time" ? !hast : false;
+            if (wantd && dflt != "time" || need == "any" && !hasd && !hast && dflt == "all")
+                r.year = r.month = r.day = "numeric";
+            if (wantt && dflt != "date" || need == "any" && !hasd && !hast && dflt == "all")
+                r.hour = r.minute = r.second = "numeric";
+            if (need == "any" && !hasd && !hast && dflt == "time") {
+                r.hour = r.minute = r.second = "numeric";
+                delete r.year, delete r.month, delete r.day;
+            }
+        }
+        for (const k in r) if (r[k] === undefined) delete r[k];
+        this.#o = r, this.#d = data(locale);
+    }
+    resolvedOptions() { return Object.assign({}, this.#o); }
+    #datePattern() {
+        const o = this.#o, d = this.#d;
+        if (o.dateStyle) return d[{full: "full", long: "long", medium: "med", short: "short"}[o.dateStyle]];
+        const w = o.weekday, y = o.year, m = o.month, dd = o.day;
+        if (!w && !y && !m && !dd) return "";
+        let p;
+        if (m == "long" || m == "short" || m == "narrow") {
+            if (dd && y) p = w ? d.full : d.long;
+            else if (dd) p = w ? d.wmd : d.md;
+            else if (y) p = d.my;
+            else p = "{MMMMn}";
+            if (m != "long") {
+                // with a short month, the medium date if that has a month name
+                if (dd && y && !w && /MMM/.test(d.med)) p = d.med;
+                else p = p.replace(/MMMMn?/g, "MMM");
+            }
+        } else if (!y && !m && !dd) p = "{W}";
+        else {
+            // the numeric pattern, less the pieces that were not asked for
+            const want = {D: dd, DD: dd, M: m, MM: m, Y: y, YY: y};
+            p = "";
+            for (const t of d.num.matchAll(/([^{}]*)\{(\w+)\}/g))
+                if (want[t[2]]) p += (p ? t[1] : "") + "{" + t[2] + "}";
+            if (w) p = "{W}, " + p;
+        }
+        if (w && w != "long") p = p.replace("{W}", "{w}");
+        if (dd == "2-digit") p = p.replace("{D}", "{DD}");
+        if (m == "2-digit") p = p.replace("{M}", "{MM}");
+        if (y == "2-digit") p = p.replace("{Y}", "{YY}");
+        return p;
+    }
+    formatToParts(date) {
+        const o = this.#o, d = this.#d;
+        const ms = date === undefined ? Date.now() : Number(date);
+        if (isNaN(ms) || Math.abs(ms) > 8.64e15) throw new RangeError("Invalid time value");
+        const off = offset(o.timeZone, this.#local, ms);
+        const t = new Date(ms + off * 60000);
+        const two = (n) => String(n).padStart(2, "0");
+        const Y = t.getUTCFullYear(), M = t.getUTCMonth(), D = t.getUTCDate(), wd = t.getUTCDay();
+        const parts = [];
+        const lit = (s) => {
+            if (!s) return;
+            const l = parts[parts.length - 1];
+            if (l && l.type == "literal") l.value += s;
+            else parts.push({type: "literal", value: s});
+        };
+        const tokens = {
+            D: ["day", String(D)], DD: ["day", two(D)],
+            M: ["month", String(M + 1)], MM: ["month", two(M + 1)],
+            MMM: ["month", d.mshort[M]], MMMM: ["month", d.months[M]],
+            MMMMn: ["month", (d.mnom || d.months)[M]],
+            Y: ["year", String(Y)], YY: ["year", two(Math.abs(Y) % 100)],
+            W: ["weekday", d.days[wd]], w: ["weekday", d.dshort[wd]]};
+        const dp = this.#datePattern();
+        let last = 0;
+        for (const m of dp.matchAll(/\{(\w+)\}/g)) {
+            lit(dp.slice(last, m.index));
+            parts.push({type: tokens[m[1]][0], value: tokens[m[1]][1]});
+            last = m.index + m[0].length;
+        }
+        lit(dp.slice(last));
+        const ts = o.timeStyle;
+        const wanth = ts || o.hour, wantm = ts || o.minute, wants = ts ? ts != "short" : o.second;
+        if (wanth || wantm || wants) {
+            if (dp) lit(o.dateStyle == "long" || o.dateStyle == "full" ? d.at :
+            /MMM/.test(dp) && d.join2 ? d.join2 : d.join);
+            const h12 = o.hour12 !== undefined ? o.hour12 : d.h12;
+            const h = t.getUTCHours();
+            let first = true;
+            if (wanth) {
+                let hs = h12 ? String((h + 11) % 12 + 1) : String(h);
+                if (o.hour == "2-digit" || !h12 && d.hh && this.#padh && (wantm || wants)) hs = two(hs);
+                parts.push({type: "hour", value: hs}), first = false;
+            }
+            if (wantm) {
+                if (!first) lit(":");
+                const m = t.getUTCMinutes();
+                parts.push({type: "minute", value: first && o.minute != "2-digit" ? String(m) : two(m)}), first = false;
+            }
+            if (wants) {
+                if (!first) lit(":");
+                const s = t.getUTCSeconds();
+                parts.push({type: "second", value: first && o.second != "2-digit" ? String(s) : two(s)});
+            }
+            if (wanth && h12) {
+                lit(" ");
+                parts.push({type: "dayPeriod", value: (d.ampm || ["AM", "PM"])[h < 12 ? 0 : 1]});
+            }
+        }
+        if (o.timeZoneName || ts == "long" || ts == "full") {
+            lit(" ");
+            parts.push({type: "timeZoneName", value: gmt(off)});
+        }
+        return parts;
+    }
+    format(date) { return join(this.formatToParts(date)); }
+    formatRange(a, b) { return this.format(a) + " – " + this.format(b); }
+}
+
+// Plural rules, cardinal and ordinal
+
+const PLURAL = {
+    en: (n, i, v) => i == 1 && !v ? "one" : "other",
+    de: (n, i, v) => i == 1 && !v ? "one" : "other",
+    it: (n, i, v) => i == 1 && !v ? "one" : i && !(i % 1e6) && !v ? "many" : "other",
+    es: (n, i, v) => n == 1 ? "one" : i && !(i % 1e6) && !v ? "many" : "other",
+    fr: (n, i, v) => i == 0 || i == 1 ? "one" : i && !(i % 1e6) && !v ? "many" : "other",
+    pt: (n, i, v) => i == 0 || i == 1 ? "one" : i && !(i % 1e6) && !v ? "many" : "other",
+    pl: (n, i, v) => v ? "other" : i == 1 ? "one" :
+        i % 10 >= 2 && i % 10 <= 4 && !(i % 100 >= 12 && i % 100 <= 14) ? "few" : "many",
+    ru: (n, i, v) => v ? "other" : i % 10 == 1 && i % 100 != 11 ? "one" :
+        i % 10 >= 2 && i % 10 <= 4 && !(i % 100 >= 12 && i % 100 <= 14) ? "few" : "many",
+};
+const ORDINAL = {
+    en: (n) => n % 10 == 1 && n % 100 != 11 ? "one" : n % 10 == 2 && n % 100 != 12 ? "two" :
+        n % 10 == 3 && n % 100 != 13 ? "few" : "other",
+    fr: (n) => n == 1 ? "one" : "other",
+    it: (n) => n == 8 || n == 11 || n == 80 || n == 800 ? "many" : "other",
+};
+const CATS = {en: ["one", "other"], de: ["one", "other"], it: ["one", "many", "other"],
+es: ["one", "many", "other"], fr: ["one", "many", "other"], pt: ["one", "many", "other"],
+pl: ["one", "few", "many", "other"], ru: ["one", "few", "many", "other"]};
+const OCATS = {en: ["one", "two", "few", "other"], fr: ["one", "other"], it: ["many", "other"]};
+
+class PluralRules {
+    #o; #lang;
+    constructor(locales, options) {
+        const o = options === undefined ? {} : Object(options);
+        const locale = resolve(locales);
+        this.#lang = locale.split("-")[0];
+        this.#o = {locale, type: opt(o, "type", ["cardinal", "ordinal"], "cardinal"),
+        minimumIntegerDigits: 1, minimumFractionDigits: 0, maximumFractionDigits: 3};
+    }
+    resolvedOptions() {
+        const r = Object.assign({}, this.#o);
+        r.pluralCategories = (r.type == "ordinal" ? OCATS[this.#lang] || ["other"] : CATS[this.#lang]).slice();
+        return r;
+    }
+    select(n) {
+        n = Math.abs(Number(n));
+        if (!isFinite(n)) return "other";
+        const i = Math.floor(n), v = n != i;
+        if (this.#o.type == "ordinal") return v || !ORDINAL[this.#lang] ? "other" : ORDINAL[this.#lang](n);
+        return PLURAL[this.#lang](n, i, v);
+    }
+}
+
+// Lists: a, b, and c
+
+class ListFormat {
+    #o; #d;
+    constructor(locales, options) {
+        const o = options === undefined ? {} : Object(options);
+        const locale = resolve(locales);
+        this.#o = {locale, type: opt(o, "type", ["conjunction", "disjunction", "unit"], "conjunction"),
+        style: opt(o, "style", ["long", "short", "narrow"], "long")};
+        this.#d = data(locale);
+    }
+    resolvedOptions() { return Object.assign({}, this.#o); }
+    formatToParts(items) {
+        const a = Array.from(items, (x) => { if (typeof x != "string") throw new TypeError("not a string"); return x; });
+        const d = this.#d, t = this.#o.type, parts = [];
+        const last = t == "unit" ? ", " : t == "disjunction" ? d.or : d.and;
+        const pair = t == "unit" ? ", " : t == "disjunction" ? d.or2 : d.and2;
+        a.forEach((x, i) => {
+            if (i) parts.push({type: "literal", value: a.length == 2 ? pair : i == a.length - 1 ? last : ", "});
+            parts.push({type: "element", value: x});
+        });
+        return parts;
+    }
+    format(items) { return join(this.formatToParts(items)); }
+}
+
+// Collation, by way of localeCompare, which is all quickjs gives us.
+
+class Collator {
+    #o;
+    constructor(locales, options) {
+        const o = options === undefined ? {} : Object(options);
+        this.#o = {locale: resolve(locales), usage: opt(o, "usage", ["sort", "search"], "sort"),
+        sensitivity: opt(o, "sensitivity", ["base", "accent", "case", "variant"], "variant"),
+        ignorePunctuation: !!o.ignorePunctuation, collation: "default",
+        numeric: !!o.numeric, caseFirst: opt(o, "caseFirst", ["upper", "lower", "false"], "false")};
+        // compare is a bound function, as it is passed to sort()
+        const c = this;
+        Object.defineProperty(this, "compare", {value: (a, b) => c.#cmp(String(a), String(b)), configurable: true});
+    }
+    resolvedOptions() { return Object.assign({}, this.#o); }
+    #fold(s) {
+        const k = this.#o.sensitivity;
+        if (k == "base" || k == "case") s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        if (k == "base" || k == "accent") s = s.toLowerCase();
+        if (this.#o.ignorePunctuation) s = s.replace(/[\p{P}\s]/gu, "");
+        return s;
+    }
+    #cmp(a, b) {
+        a = this.#fold(a), b = this.#fold(b);
+        if (this.#o.numeric) {
+            // runs of digits compare as numbers
+            const x = a.split(/(\d+)/), y = b.split(/(\d+)/);
+            for (let i = 0; i < x.length && i < y.length; ++i) {
+                let r;
+                if (i % 2) r = Number(x[i]) - Number(y[i]);
+                else r = x[i].localeCompare(y[i]);
+                if (r) return r < 0 ? -1 : 1;
+            }
+            return x.length == y.length ? 0 : x.length < y.length ? -1 : 1;
+        }
+        // letters first, whatever their accents or case; then accents; then case
+        const strip = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        const x = strip(a).toLowerCase(), y = strip(b).toLowerCase();
+        if (x != y) return x < y ? -1 : 1;
+        const x2 = a.toLowerCase(), y2 = b.toLowerCase();
+        if (x2 != y2) return x2 < y2 ? -1 : 1;
+        // lower case before upper
+        return a == b ? 0 : a > b ? -1 : 1;
+    }
+}
+
+// The window's Intl. A function that can be called without new still
+// makes an instance of its class, and instanceof works either way.
+const Intl = {};
+const classes = {NumberFormat, DateTimeFormat, PluralRules, ListFormat, Collator};
+for (const name in classes) {
+    const cls = classes[name];
+    const f = function(locales, options) {
+        if (!new.target && (name == "PluralRules" || name == "ListFormat"))
+            throw new TypeError(`Constructor Intl.${name} requires 'new'`);
+        return new cls(locales, options);
+    };
+    odp(f, "name", {value: name});
+    odp(f, "length", {value: 0});
+    f.prototype = cls.prototype;
+    odp(cls.prototype, "constructor", {value: f, writable: true, configurable: true});
+    odp(cls.prototype, Symbol.toStringTag, {value: "Intl." + name, configurable: true});
+    odp(f, "supportedLocalesOf", {value: supportedLocalesOf, writable: true, configurable: true});
+    sfts(f);
+    odp(Intl, name, {value: f, writable: true, configurable: true});
+}
+odp(Intl, "getCanonicalLocales", {value: list, writable: true, configurable: true});
+odp(Intl, Symbol.toStringTag, {value: "Intl", configurable: true});
+odp(window, "Intl", {value: Intl, writable: true, configurable: true});
+
+// Numbers and dates of this window print themselves the same way.
+odp(Number.prototype, "toLocaleString", {value: function(locales, options) {
+    return new NumberFormat(locales, options).format(this.valueOf());
+}, writable: true, configurable: true});
+odp(BigInt.prototype, "toLocaleString", {value: function(locales, options) {
+    return new NumberFormat(locales, options).format(this.valueOf());
+}, writable: true, configurable: true});
+const datemethod = (need, dflt) => function(locales, options) {
+    if (isNaN(this.getTime())) return "Invalid Date";
+    return new DateTimeFormat(locales, options, need, dflt).format(this);
+};
+odp(Date.prototype, "toLocaleString", {value: datemethod("any", "all"), writable: true, configurable: true});
+odp(Date.prototype, "toLocaleDateString", {value: datemethod("date", "date"), writable: true, configurable: true});
+odp(Date.prototype, "toLocaleTimeString", {value: datemethod("time", "time"), writable: true, configurable: true});
+})();
 
 // Some members under document that are shorthand for getElementsByTagName
 sdp("links", document.getElementsByTagName("a|area"))
