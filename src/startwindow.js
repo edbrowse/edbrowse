@@ -11740,7 +11740,7 @@ class WritableStream {
 class TransformStreamDefaultController {
     constructor() { illegal(); }
     get desiredSize() { return this[$].rc.desiredSize; }
-    enqueue(chunk) { this[$].rc.enqueue(chunk); }
+    enqueue(chunk) { this[$].fed = true; this[$].rc.enqueue(chunk); }
     error(e) {
         this[$].rc.error(e);
         wsError(this[$].writable[$], e);
@@ -11778,8 +11778,15 @@ class TransformStream {
         me.writable = new WritableStream({
             start() { if (start) return start(ctl); },
             write(chunk) {
-                const run = () => attempt(() => transform ?
-                transform(chunk, ctl) : ctl.enqueue(chunk)).catch(fail);
+                // If the transform puts nothing out, as when it is gathering
+                // its input, the reader still wants a chunk; take the next write.
+                const run = () => {
+                    me.fed = false;
+                    return attempt(() => transform ?
+                    transform(chunk, ctl) : ctl.enqueue(chunk)).then(() => {
+                        if (!me.fed) wanted = true;
+                    }, fail);
+                };
                 if (wanted || me.rc.desiredSize > 0) { wanted = false; return run(); }
                 return new Promise((resolve) => release = resolve).then(run);
             },
@@ -11855,12 +11862,51 @@ class TextDecoderStream {
     get writable() { return this[$].writable; }
 }
 
-const missing = (name) => ({[name]: class {
-    constructor() {
-        alert3("streams not implemented: new " + name);
-        throw new TypeError(name + " is not implemented");
+// Compression and its reverse. The chunks are gathered and the work is done
+// in one go when the writer closes, by zlib, so the answer is right but it
+// arrives at the end. Our data is all in memory anyway.
+const zipformats = ["gzip", "deflate", "deflate-raw"];
+function zipper(me, format, expand, name) {
+    format = "" + format;
+    if (!zipformats.includes(format))
+        throw new TypeError(`Failed to construct '${name}': Unsupported compression format: '${format}'`);
+    const held = [];
+    me[$] = new TransformStream({
+        transform(chunk) {
+            if (ArrayBuffer.isView(chunk))
+                held.push(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength).slice());
+            else if (chunk instanceof ArrayBuffer) held.push(new Uint8Array(chunk.slice(0)));
+            else throw new TypeError("The provided value is not of type '(ArrayBuffer or ArrayBufferView)'");
+        },
+        flush(c) {
+            let n = 0;
+            for (const b of held) n += b.length;
+            const all = new Uint8Array(n);
+            n = 0;
+            for (const b of held) all.set(b, n), n += b.length;
+            held.length = 0;
+            const out = eb$zip(format, all, expand);
+            if (!out) throw new TypeError(expand ? "The compressed data was not valid." : "compression failed");
+            if (out.byteLength) c.enqueue(new Uint8Array(out));
+        }
+    });
+}
+class CompressionStream {
+    constructor(format) {
+        if (!arguments.length) throw new TypeError("Failed to construct 'CompressionStream': 1 argument required, but only 0 present.");
+        zipper(this, format, false, "CompressionStream");
     }
-}})[name];
+    get readable() { return this[$].readable; }
+    get writable() { return this[$].writable; }
+}
+class DecompressionStream {
+    constructor(format) {
+        if (!arguments.length) throw new TypeError("Failed to construct 'DecompressionStream': 1 argument required, but only 0 present.");
+        zipper(this, format, true, "DecompressionStream");
+    }
+    get readable() { return this[$].readable; }
+    get writable() { return this[$].writable; }
+}
 
 for (const c of [ReadableStream, WritableStream, TransformStream,
 ReadableStreamDefaultReader, ReadableStreamBYOBReader,
@@ -11869,7 +11915,7 @@ WritableStreamDefaultWriter, WritableStreamDefaultController,
 TransformStreamDefaultController,
 ByteLengthQueuingStrategy, CountQueuingStrategy,
 TextEncoderStream, TextDecoderStream,
-missing("CompressionStream"), missing("DecompressionStream")])
+CompressionStream, DecompressionStream])
     swc(c);
 })();
 swp("mp$registry", []); // MessagePort registry

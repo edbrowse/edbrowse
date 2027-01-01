@@ -17,6 +17,7 @@ This is the quickjs-ng version.
 
 #include "quickjs.h"
 #include <openssl/rand.h>
+#include <zlib.h>
 
 static JSRuntime *jsrt;
 
@@ -1804,6 +1805,89 @@ static JSValue nat_random(JSContext * cx, JSValueConst this, int argc, JSValueCo
         ok = (length == 0 || RAND_bytes(buf + offset, (int)length) == 1);
     JS_Release(ab);
     return JS_NewBool(cx, ok);
+}
+
+/*********************************************************************
+Compress or expand bytes, for CompressionStream and DecompressionStream.
+eb$zip(format, bytes, expand), where format is gzip, deflate or deflate-raw,
+and bytes is a Uint8Array. Returns an ArrayBuffer, or null if the format
+is unknown or the data is bad, truncated, or followed by junk.
+It is all done in one call; the data is already in memory.
+*********************************************************************/
+
+// don't let a small file expand to fill the machine
+#define ZIP_LIMIT 0x20000000
+
+static JSValue nat_zip(JSContext * cx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    size_t offset = 0, length = 0, per = 0, size = 0;
+    size_t outlen = 0, outsize;
+    uint8_t *in, *out;
+    const char *format;
+    int bits, rc;
+    bool expand, ok = false;
+    z_stream z;
+    JSValue ab, v;
+    (void) this;
+    if (argc < 3) return JS_NULL;
+    format = JS_ToCString(cx, argv[0]);
+    if (!format) {
+        JS_Release(JS_GetException(cx));
+        return JS_NULL;
+    }
+    if (stringEqual(format, "gzip")) bits = 15 + 16;
+    else if (stringEqual(format, "deflate")) bits = 15;
+    else if (stringEqual(format, "deflate-raw")) bits = -15;
+    else bits = 0;
+    JS_FreeCString(cx, format);
+    if (!bits) return JS_NULL;
+    expand = JS_ToBool(cx, argv[2]);
+    ab = JS_GetTypedArrayBuffer(cx, argv[1], &offset, &length, &per);
+    if (JS_IsException(ab)) {
+        JS_Release(JS_GetException(cx));
+        return JS_NULL;
+    }
+    in = JS_GetArrayBuffer(cx, &size, ab);
+    if (!in || offset > size || length > size - offset || length > ZIP_LIMIT) {
+        JS_Release(ab);
+        return JS_NULL;
+    }
+    memset(&z, 0, sizeof(z));
+    rc = expand ? inflateInit2(&z, bits) :
+    deflateInit2(&z, Z_DEFAULT_COMPRESSION, Z_DEFLATED, bits, 8, Z_DEFAULT_STRATEGY);
+    if (rc != Z_OK) {
+        JS_Release(ab);
+        return JS_NULL;
+    }
+    outsize = expand ? length * 4 + 1024 : deflateBound(&z, length) + 64;
+    out = allocMem(outsize);
+    z.next_in = in + offset;
+    z.avail_in = length;
+    while (true) {
+        if (outlen == outsize) {
+            if (outsize >= ZIP_LIMIT) break;
+            outsize *= 2;
+            out = reallocMem(out, outsize);
+        }
+        z.next_out = out + outlen;
+        z.avail_out = outsize - outlen;
+        rc = expand ? inflate(&z, Z_NO_FLUSH) : deflate(&z, Z_FINISH);
+        outlen = outsize - z.avail_out;
+        if (rc == Z_STREAM_END) {
+// anything after the end of the compressed data is an error
+            ok = (z.avail_in == 0);
+            break;
+        }
+// out of room is fine, we make more; anything else is bad data
+        if (rc != Z_OK && rc != Z_BUF_ERROR) break;
+// room to write and nothing more to read: the input stopped early
+        if (z.avail_out && !z.avail_in) break;
+    }
+    if (expand) inflateEnd(&z); else deflateEnd(&z);
+    JS_Release(ab);
+    v = ok ? JS_NewArrayBufferCopy(cx, out, outlen) : JS_NULL;
+    nzFree(out);
+    return v;
 }
 
 /*********************************************************************
@@ -3623,6 +3707,7 @@ static const struct native_descriptor native_list[] = {
     {"db$flags",  nat_dbf, 0, 0},
     {"logputs",  nat_logputs, 2, 0},
     {"eb$random",  nat_random, 1, 0},
+    {"eb$zip",  nat_zip, 3, 0},
     {"eb$timezone",  nat_timezone, 0, 0},
     {"eb$tzoffset",  nat_tzoffset, 2, 0},
     {"eb$zonelist",  nat_zonelist, 0, 0},
