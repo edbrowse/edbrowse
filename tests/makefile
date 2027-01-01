@@ -10,7 +10,7 @@ checks = abort.html blob.html bytes.html classlist.html collection.html custom.h
 	reporterror.html \
 	script-adds-nodes.html scriptorder.html streams.html style.html \
 	table.html timer.html unbalanced-attribute.html \
-	worker.html \
+	window.html worker.html \
 	xhr-response.html \
 	table-render
 ifeq ($(strip $(LOCAL)),)

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html>
+<body>
+<p id=show>start</p>
+<script>
+"use strict";
+// Pages and libraries replace functions on window and document,
+// often to wrap the original. In strict mode a locked one throws.
+try {
+let msg = "ok";
+
+for(const f of ["close", "scroll", "scrollTo", "scrollBy", "blur", "focus",
+"requestAnimationFrame", "cancelAnimationFrame",
+"requestIdleCallback", "cancelIdleCallback"]) {
+    const old = window[f];
+    if(typeof old != "function") { msg += `|window.${f} missing`; continue; }
+    const mine = function() { return "mine"; };
+    try {
+        window[f] = mine;
+        if(window[f] !== mine) msg += `|window.${f} did not change`;
+        else if(window[f]() != "mine") msg += `|window.${f} did not run`;
+        window[f] = old;
+        if(window[f] !== old) msg += `|window.${f} not restored`;
+    } catch(e) { msg += `|window.${f} ${e.name}`; }
+}
+
+// wrap the original and call through
+const raf = window.requestAnimationFrame;
+let wrapped = 0;
+window.requestAnimationFrame = function(f) { ++wrapped; return raf.call(window, f); };
+const id = requestAnimationFrame(function() {});
+if(wrapped != 1) msg += "|bare requestAnimationFrame did not use the wrapper";
+if(typeof id != "number") msg += "|wrapped requestAnimationFrame returned " + typeof id;
+window.requestAnimationFrame = raf;
+
+// a window can be renamed
+try {
+    const n = window.name;
+    window.name = "kangaroo";
+    if(window.name != "kangaroo") msg += "|window.name did not change";
+    window.name = n;
+} catch(e) { msg += `|window.name ${e.name}`; }
+
+for(const f of ["open", "close", "write", "importNode"]) {
+    const old = document[f];
+    if(typeof old != "function") { msg += `|document.${f} missing`; continue; }
+    const mine = function() { return "mine"; };
+    try {
+        document[f] = mine;
+        if(document[f]() != "mine") msg += `|document.${f} did not change`;
+        document[f] = old;
+        if(document[f] !== old) msg += `|document.${f} not restored`;
+    } catch(e) { msg += `|document.${f} ${e.name}`; }
+}
+
+// our own methods still work with these put back
+const d = document.createElement("div");
+d.innerHTML = "<i>a</i><i>b</i>";
+if(d.querySelectorAll("i").length != 2) msg += "|querySelectorAll after";
+
+show.textContent = msg;
+} catch(e) { show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>");}
+</script>
+</body>
+</html>
