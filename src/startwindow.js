@@ -1538,6 +1538,19 @@ We set up for HR.onsubmit, for example; other browsers might not. */
 
     hasAttribute(name) { return this.getAttribute(name) !== null; }
 
+    // returns true if the attribute is there afterwards
+    toggleAttribute(name, force)
+    {
+        if(this.hasAttribute(name)) {
+            if(force === true) return true;
+            this.removeAttribute(name);
+            return false;
+        }
+        if(force === false) return false;
+        this.setAttribute(name, "");
+        return true;
+    }
+
     getAttributeNames()
     {
         const a = [];
@@ -2206,7 +2219,7 @@ for (const e of [
 SVGElement.prototype.nodeType = 1;
 
 // The html element, which spans the DOM nodes that you know and love.
-class HTMLElement extends Element
+this.HTMLElement = class HTMLElement extends Element
 {
     constructor() { super(); }
 
@@ -2346,7 +2359,7 @@ set innerText(h) { return HTMLElement.newTextUnder(this, h); }
         tp.offsetLeft = 0.0;
     }
 
-}
+};
 swdc(HTMLElement);
 
 // Even before <html>, we might have a DocType directive.
@@ -4843,7 +4856,18 @@ insertRule(r, idx)
     (typeof idx == "number" && idx >= 0 && idx <= list.length || (idx = 0));
     if (idx == list.length) list.push(r);
     else list.splice(idx, 0, r);
+    return idx;
 }
+
+deleteRule(idx)
+{
+    const list = this.cssRules;
+    idx = (idx === undefined ? 0 : idx >>> 0);
+    if (idx >= list.length) throw new DOMException("no rule at index " + idx, "IndexSizeError");
+    list.splice(idx, 1);
+}
+
+removeRule(idx) { this.deleteRule(idx); }
 
 addRule(sel, r, idx)
 {
@@ -5935,6 +5959,8 @@ class FetchHelper
         );
     }
 
+    bytes() { return this.arrayBuffer().then((a) => new Uint8Array(a)); }
+
     text()
     {
         const rejected = this.#consumed();
@@ -6499,13 +6525,34 @@ cause <input> starts out empty.
 }
 swdc(Validity);
 
-// Not quite right, still missing, at a minimum, whenDefined and upgrade
 class CustomElementRegistry
 {
     constructor()
     {
         Object.defineProperty(this, "map", {value: new Map});
+        // promises from whenDefined(), for names not yet defined
+        Object.defineProperty(this, "waiting", {value: new Map});
     }
+
+    // A promise for the class of this name, once it is defined.
+    whenDefined(name)
+    {
+        if (typeof name != "string" || !name.match(/.-./))
+            return Promise.reject(new DOMException(`name ${name} is invalid`, "SyntaxError"));
+        const o = this.map.get(name);
+        if (o) return Promise.resolve(o.construct);
+        let w = this.waiting.get(name);
+        if (!w) {
+            w = {};
+            w.promise = new Promise((resolve) => { w.resolve = resolve; });
+            this.waiting.set(name, w);
+        }
+        return w.promise;
+    }
+
+    // We customize tags when they are created, and define() goes back
+    // for those already in the document, so there is nothing left to do here.
+    upgrade(root) { }
 
     define(name, ctor, options)
     {
@@ -6539,6 +6586,11 @@ class CustomElementRegistry
             ++cnt;
         }
         if (cnt) alert3(`${cnt} ${name} tags already exist; these have been customized retroactively`);
+        const w = this.waiting.get(name);
+        if (w) {
+            this.waiting.delete(name);
+            w.resolve(ctor);
+        }
     }
 
     get(name)
@@ -8023,6 +8075,14 @@ throw new DOMException("no random bytes available", "OperationError");
 return a;
 }
 
+// a version 4 uuid, from the same random numbers as getRandomValues
+crypto.randomUUID = function() {
+const b = crypto.getRandomValues(new Uint8Array(16));
+b[6] = b[6] & 0x0f | 0x40, b[8] = b[8] & 0x3f | 0x80;
+const h = Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;
+}
+
 swpc("ra$step", 0)
 swpv("requestAnimationFrame", function(f) {
 // There is nothing to animate, but scripts wait for the callback.
@@ -8037,6 +8097,20 @@ swpv("requestIdleCallback", function(f) {
 return setTimeout(() => f({didTimeout: false, timeRemaining: () => 50}), 1);
 })
 swpv("cancelIdleCallback", function(id) { clearTimeout(id); })
+
+// A script hands us an error that it caught, as though it were not caught.
+// It goes to the error handlers of the window, and to the log if none
+// of them calls preventDefault().
+odp(window, "reportError", {enumerable:true, writable:true, configurable:true, value: function(e) {
+if(!arguments.length) throw new TypeError("reportError requires an argument");
+let message = "Uncaught " + e, filename = "", lineno = 0, colno = 0;
+if(e && typeof e.stack == "string") {
+const m = e.stack.match(/\((.*):(\d+):(\d+)\)/);
+if(m) filename = m[1], lineno = +m[2], colno = +m[3];
+}
+const ev = new ErrorEvent("error", {message, filename, lineno, colno, error: e, cancelable: true});
+if(window.dispatchEvent(ev)) alert3(message + (e && e.stack ? "\n" + e.stack : ""));
+}});
 
 /*********************************************************************
 Third party code: TextEncoder, TextDecoder, Blob, File, FileReader,
@@ -8886,6 +8960,11 @@ const ENCODEINTO_BUILD = false;
 
     Blob.prototype.text = function () {
       return Promise.resolve(textDecode(this._buffer))
+    }
+
+    // edbrowse: the bytes as a Uint8Array
+    Blob.prototype.bytes = function () {
+      return Promise.resolve(Uint8Array.from(this._buffer))
     }
 
     Blob.prototype.slice = function (start, end, type) {

@@ -662,7 +662,11 @@ function dispatchEvent(e)
         const hd = inline ? "inline handler" : `handler ${h.ehsn}`;
         let f;
         if (inline) {
-            if (typeof h === "function") f = h.bind(n);
+            // window.onerror is called with the pieces of an ErrorEvent
+            if (typeof h === "function" && e.type === "error" &&
+            n.window === n && "lineno" in e)
+                f = (e) => h.call(n, e.message, e.filename, e.lineno, e.colno, e.error);
+            else if (typeof h === "function") f = h.bind(n);
         }
         // Should be bound to the node
         else if (typeof h.callback == "function") f = h.callback.bind(n);
@@ -695,7 +699,8 @@ function dispatchEvent(e)
         // Events added by listeners ignore return values these days
         if (inline) {
             const special = e.type === "error";
-            if (r === undefined) r = true;
+            // onerror cancels by returning true; nothing returned is not a cancel
+            if (r === undefined) r = !special;
             if ((!special && !r) || (special && r)) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
