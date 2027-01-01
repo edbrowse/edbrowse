@@ -2337,13 +2337,14 @@ function cssGather(base) {
 }
 
 function makeSheets(w, all) {
+    const w0 = w;
     const d = w.nodeName == "WINDOW" ? w.document : w;
     const ss = d.styleSheets;
     if(d == w) w = my$win();
     ss.length = 0; // squash and rebuild
     const a = all.split('\n');
     // last rule ends in newline of course, but then split leaves
-    // an extra line after that.
+    // an extra entry after that.
     if(a.length) a.pop();
     let nss = null; // new style sheet
     const stack = [];
@@ -2362,12 +2363,14 @@ function makeSheets(w, all) {
         case '0':
             stack.length = 0;
             nss = new w.CSSStyleSheet;
+            nss.eb$owner = w0;
             stack.push(nss);
             ss.push(nss);
             nss.src = line.substr(9).replace(/ *[-+] *{}/,"");
             break;
         case '1':
             nss = new w.CSSStyleSheet;
+            nss.eb$owner = w0;
             stack.push(nss);
             ss.push(nss);
             nss.src = line.substr(9).replace(/ *[-+] *{}/,"");
