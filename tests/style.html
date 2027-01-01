@@ -262,11 +262,11 @@ if(s6.color != "rgb(255, 0, 0)") msg += `|shadow color not red ${s6.color}`;
 rootstyle.textContent = "td { margin-top:4px} p { font-family:arial}";
 if(root.styleSheets.length != 1) msg += `|shadow styleSheets length after td ${root.styleSheets.length}`;
 if(root.styleSheets[0].cssRules[0].cssText.substr(0, 4) != "td {") msg += `|first root rule after td ${root.styleSheets[0].cssRules[0].cssText}`;
-s6a = getComputedStyle(rootp);
-if(s6a.borderStyle != "none") msg += `|wrong s6a borderStyle ${s6a.borderStyle}`;
-if(s6a.borderTopLeftRadius != "0px") msg += `|bad s6a top left radius ${s6a.borderTopLeftRadius}`;
+s6 = getComputedStyle(rootp);
+if(s6.borderStyle != "none") msg += `|wrong s6 borderStyle ${s6.borderStyle}`;
+if(s6.borderTopLeftRadius != "0px") msg += `|bad s6 top left radius ${s6.borderTopLeftRadius}`;
 // now apply the new rules
-if(s6a.font != "20px arial") msg += `|bad s6a font ${s6a.font}`;
+if(s6.font != "20px arial") msg += `|bad s6a font ${s6a.font}`;
 // we can have no rules and that's ok
 rootstyle.textContent = "";
 if(root.styleSheets.length != 1) msg += `|shadow styleSheets length after "" ${root.styleSheets.length}`;
@@ -293,6 +293,24 @@ if(sr.cssRules.length != 1) msg += "|deleteRule";
 try { sr.deleteRule(5); msg += "|deleteRule out of range"; }
 catch(e) { if(e.name != "IndexSizeError") msg += "|deleteRule threw " + e.name; }
 
+// put the root style node back to border black
+rootstyle.textContent = "p {border: 1px solid black;} td { marginTop:7} th {marginTop:8}";
+// this simple change to the node rebuilds the style sheets - the previous cssRules is lost
+if(root.styleSheets.length != 1 || root.styleSheets[0] == sr) msg += "|rebuild of styleSheets";
+sr = root.styleSheets[0];
+if(sr.cssRules.length != 3 || sr.cssRules[2].cssText.substr(0,4) != "th {") msg += "|3 rules after rebuild";
+// reconfirm the solid black border
+s6 = getComputedStyle(rootp);
+if(s6.borderStyle != "solid") msg += `|wrong s6 borderStyle after rebuild ${s6.borderStyle}`;
+// delete that first border rule but not the others
+sr.deleteRule(0);
+if(sr.cssRules.length != 2 || sr.cssRules[1].cssText.substr(0,4) != "th {") msg += "|td and th left";
+// but the style node that created these rules is undisturbed
+if(rootstyle.textContent.substr(0,3) != "p {") msg += `|style node changed to ${rootstyle.textContent} after deleteRule`;
+// look again at paragraph border
+s6 = getComputedStyle(rootp);
+// it is none in chrome, because the rule is gone, but solid in edbrowse,
+// because we didn't recalculate. Not yet implemented.
 
 show.textContent = msg;
 } catch(e) { show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>");}
