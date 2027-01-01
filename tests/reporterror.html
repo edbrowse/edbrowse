@@ -1,0 +1,46 @@
+<head></head><body>
+<p id=show>start</p>
+<script>
+try {
+msg = "ok";
+trail = "";
+err = new Error("boom");
+window.addEventListener("error", function(e) {
+if(e.message == "x") return; // the second event, below
+trail += "L";
+if(!(e instanceof ErrorEvent)) msg += "|not an ErrorEvent";
+if(e.type != "error" || e.target !== window) msg += "|event type or target";
+if(e.message != "Uncaught Error: boom") msg += "|message " + e.message;
+if(e.error !== err) msg += "|error";
+if(typeof e.filename != "string" || typeof e.lineno != "number" || typeof e.colno != "number") msg += "|position";
+});
+// the old style handler gets five arguments, not the event
+window.onerror = function(m, f, l, c, e) {
+trail += "O";
+if(arguments.length != 5) msg += "|onerror arguments " + arguments.length;
+if(m != "Uncaught Error: boom" || e !== err) msg += "|onerror message or error";
+if(this !== window) msg += "|onerror this";
+};
+if(typeof reportError != "function") msg += "|no reportError";
+if(reportError(err) !== undefined) msg += "|return value";
+// both ran, though onerror returned nothing
+if(trail.split("").sort().join("") != "LO") msg += "|trail " + trail;
+try { reportError(); msg += "|no argument did not throw"; }
+catch(e) { if(!(e instanceof TypeError)) msg += "|no argument threw " + e; }
+// returning true cancels the event
+window.onerror = null;
+window.onerror = function() { return true; };
+ev = new ErrorEvent("error", {message: "x", cancelable: true});
+if(window.dispatchEvent(ev) !== false || !ev.defaultPrevented) msg += "|not canceled";
+// and returning nothing does not
+window.onerror = function() { };
+ev = new ErrorEvent("error", {message: "x", cancelable: true});
+if(window.dispatchEvent(ev) !== true || ev.defaultPrevented) msg += "|canceled";
+window.onerror = null;
+// a page may put its own function there
+reportError = function() { return 7; };
+if(reportError(1) !== 7) msg += "|not replaced";
+} catch(e) { msg += "|blowup " + e; }
+document.getElementById("show").innerHTML = msg;
+</script>
+</body>

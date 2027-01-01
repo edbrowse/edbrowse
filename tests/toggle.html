@@ -1,0 +1,34 @@
+<head></head><body>
+<p id=show>start</p>
+<div id=d></div>
+<script>
+try {
+msg = "ok";
+d = document.getElementById("d");
+if(d.toggleAttribute("hidden") !== true || !d.hasAttribute("hidden")) msg += "|toggle on";
+if(d.getAttribute("hidden") !== "") msg += "|value not empty";
+if(d.toggleAttribute("hidden") !== false || d.hasAttribute("hidden")) msg += "|toggle off";
+if(d.toggleAttribute("hidden", false) !== false || d.hasAttribute("hidden")) msg += "|force off when off";
+if(d.toggleAttribute("hidden", true) !== true || !d.hasAttribute("hidden")) msg += "|force on when off";
+d.setAttribute("hidden", "x");
+if(d.toggleAttribute("hidden", true) !== true || d.getAttribute("hidden") != "x") msg += "|force on when on";
+if(d.toggleAttribute("hidden", false) !== false || d.hasAttribute("hidden")) msg += "|force off when on";
+
+// a style sheet of our own: insert returns the index, delete removes
+s = new CSSStyleSheet;
+if(s.insertRule("a{}") !== 0) msg += "|insertRule return";
+if(s.insertRule("b{}", 1) !== 1) msg += "|insertRule at 1";
+if(s.cssRules.length != 2) msg += "|two rules";
+s.deleteRule(0);
+if(s.cssRules.length != 1) msg += "|deleteRule";
+try { s.deleteRule(5); msg += "|deleteRule out of range"; }
+catch(e) { if(e.name != "IndexSizeError") msg += "|deleteRule threw " + e.name; }
+
+// a version 4 uuid
+u = crypto.randomUUID();
+if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(u)) msg += "|uuid " + u;
+if(u == crypto.randomUUID()) msg += "|same uuid twice";
+} catch(e) { msg += "|blowup " + e; }
+document.getElementById("show").innerHTML = msg;
+</script>
+</body>
