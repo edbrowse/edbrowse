@@ -7,7 +7,11 @@ This is the quickjs-ng version.
 
 #include "eb.h"
 
+#if defined(__APPLE__)
+#include <malloc/malloc.h>
+#else
 #include <malloc.h>
+#endif
 #include <stddef.h>
 #include <sys/utsname.h>
 
