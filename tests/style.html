@@ -272,7 +272,29 @@ rootstyle.textContent = "";
 if(root.styleSheets.length != 1) msg += `|shadow styleSheets length after "" ${root.styleSheets.length}`;
 if(root.styleSheets[0].cssRules.length != 0) msg += `|${root.styleSheets[0].cssRules.length} rules found after ""`;
 
-show.innerHTML = msg;
+/* We've seen that styleSheets is live, as we add or modify the style nodes in the tree.
+And yet we can modify these rules.
+Other live arrays don't work like that.
+Other live arrays are readonly.
+What does it mean to insert or delete a rule?
+Is it retrolive?
+Does it create or remove the corresponding style node in the tree?
+Does it take effect relative to getComputedStyle?
+Does it take effect relative to display on the screen?
+We don't know.
+This merely tests the ability to add and remove rules,
+without concern for side effects. */
+sr = root.styleSheets[0];
+if(sr.insertRule("a{}") !== 0) msg += "|insertRule return";
+if(sr.insertRule("b{}", 1) !== 1) msg += "|insertRule at 1";
+if(sr.cssRules.length != 2) msg += "|two rules";
+sr.deleteRule(0);
+if(sr.cssRules.length != 1) msg += "|deleteRule";
+try { sr.deleteRule(5); msg += "|deleteRule out of range"; }
+catch(e) { if(e.name != "IndexSizeError") msg += "|deleteRule threw " + e.name; }
+
+
+show.textContent = msg;
 } catch(e) { show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>");}
 </script>
 </body>

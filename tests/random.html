@@ -37,6 +37,11 @@ fails("float array", () => crypto.getRandomValues(new Float64Array(4)), "TypeMis
 fails("plain array", () => crypto.getRandomValues([1, 2, 3]), "TypeError");
 fails("no argument", () => crypto.getRandomValues(), "TypeError");
 fails("data view", () => crypto.getRandomValues(new DataView(new ArrayBuffer(8))), "TypeMismatchError");
+
+u = crypto.randomUUID();
+if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(u)) msg += "|uuid " + u;
+if(u == crypto.randomUUID()) msg += "|same uuid twice";
+
 } catch(e) { msg += "|blowup " + e; }
 show.textContent = msg;
 </script>

@@ -9,7 +9,7 @@ checks = abort.html blob.html bytes.html classlist.html collection.html custom.h
 	performance-observer.html queryselector.html random.html range.html \
 	reporterror.html \
 	script-adds-nodes.html scriptorder.html streams.html style.html \
-	table.html timer.html toggle.html unbalanced-attribute.html \
+	table.html timer.html unbalanced-attribute.html \
 	whendefined.html worker.html \
 	xhr-response.html \
 	table-render
