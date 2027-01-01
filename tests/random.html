@@ -1,0 +1,43 @@
+<head></head><body>
+<p id=show>start</p>
+<script>
+try {
+msg = "ok";
+a = new Uint8Array(64);
+if(crypto.getRandomValues(a) !== a) msg += "|does not return its argument";
+if(a.every(x => x == 0)) msg += "|all zero";
+if(new Set(a).size < 20) msg += "|few distinct bytes";
+b = crypto.getRandomValues(new Uint8Array(64));
+if(a.join() == b.join()) msg += "|same bytes twice";
+// every bit position turns up, in every integer type
+for(c of [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array]) {
+v = crypto.getRandomValues(new c(256));
+or = 0, and = -1;
+for(x of v) or |= x, and &= x;
+bits = c.BYTES_PER_ELEMENT * 8;
+mask = bits == 32 ? -1 : (1 << bits) - 1;
+if((or & mask) != mask || (and & mask) != 0) msg += "|bits of " + c.name;
+}
+v = crypto.getRandomValues(new BigUint64Array(8));
+if(v.every(x => x == 0n) || v.every(x => x < 0x100000000n)) msg += "|BigUint64Array";
+// only the view is filled, not the rest of its buffer
+buf = new ArrayBuffer(32);
+crypto.getRandomValues(new Uint8Array(buf, 8, 16));
+whole = new Uint8Array(buf);
+if(whole.slice(0, 8).some(x => x) || whole.slice(24).some(x => x)) msg += "|wrote outside the view";
+if(whole.slice(8, 24).every(x => x == 0)) msg += "|view not filled";
+if(crypto.getRandomValues(new Uint8Array(0)).length != 0) msg += "|empty array";
+crypto.getRandomValues(new Uint8Array(65536));
+function fails(name, f, want) {
+try { f(); msg += "|" + name + " did not throw"; }
+catch(e) { if(e.name != want) msg += "|" + name + " threw " + e.name; }
+}
+fails("too long", () => crypto.getRandomValues(new Uint8Array(65537)), "QuotaExceededError");
+fails("float array", () => crypto.getRandomValues(new Float64Array(4)), "TypeMismatchError");
+fails("plain array", () => crypto.getRandomValues([1, 2, 3]), "TypeError");
+fails("no argument", () => crypto.getRandomValues(), "TypeError");
+fails("data view", () => crypto.getRandomValues(new DataView(new ArrayBuffer(8))), "TypeMismatchError");
+} catch(e) { msg += "|blowup " + e; }
+document.getElementById("show").innerHTML = msg;
+</script>
+</body>
