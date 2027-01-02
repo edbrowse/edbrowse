@@ -971,13 +971,6 @@ void loadScriptData(Tag *t)
 				nzFree(b);
 			nzFree(h);
 		} else {
-// This has to happen before threads spin off, that is to say, in the
-// foreground thread. We can't let httpConnect do it in a background thread.
-			if (!curlActive) {
-				eb_curl_global_init();
-				cookiesFromJar();
-				setupEdbrowseCache();
-			}
 
 // don't background fetch for xml, because the scripts never run
 // and we can't guarantee to complete the fetch.
