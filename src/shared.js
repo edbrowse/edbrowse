@@ -1115,7 +1115,7 @@ return o;
 
 // the first slot of that name in a shadow root
 function eb$slotfor(root, name) {
-    for(const t of root.querySelectorAll("slot"))
+    for(const t of gebtn(root, "slot", true, false))
         if((t.getAttribute("name") || "") == name) return t;
     return null;
 }
@@ -2372,8 +2372,14 @@ function cssGather_r(ruleset)
     if(!ss || !ss.length) return;
     let all = "";
     ss.forEach(sheet => {
-// We don't need newlines here but I insert them, to make it more readable.
-        sheet.cssRules.forEach(rule => all += rule.cssText + '\n');
+        sheet.cssRules.forEach(rule => {
+            let y = rule.cssText;
+// watch out! We have to allow for no closing brace.
+            if(!/}\s*$/.test(y)) y += '}';
+// We don't need newlines here but I insert them to make it more readable.
+            y += '\n';
+            all += y;
+        });
     });
     cssDocLoad((shadow ? -w.eb$seqno : w.eb$ctx), all, false);
 }

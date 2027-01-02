@@ -292,6 +292,10 @@ sr.deleteRule(0);
 if(sr.cssRules.length != 1) msg += "|deleteRule";
 try { sr.deleteRule(5); msg += "|deleteRule out of range"; }
 catch(e) { if(e.name != "IndexSizeError") msg += "|deleteRule threw " + e.name; }
+// you may recall from queryselector.html that you can leave off closing ) or }
+// and chrome is ok with that.
+sr.insertRule("td {margin-top:17px");
+if(sr.cssRules.length != 2) msg += "|adding a rule with no closing brace";
 
 // put the root style node back to border black
 rootstyle.textContent = "p {border: 1px solid black;} td { margin-top:7px} th {margin-top:8px}";
@@ -313,6 +317,19 @@ if(s6.borderStyle != "none") msg += `|wrong s6 borderStyle after deleting the so
 sr.insertRule("p {margin-bottom:17px}", 1);
 s6 = getComputedStyle(rootp);
 if(s6.marginBottom != "17px") msg += `|wrong s6 marginBottom after inserting the 17 rule ${s6.marginBottom}`;
+// all of these should throw an error
+for(const k of ["", "no braces",
+"p {margin:7px}}",
+"p margin:7}", "p {margin-top:7px} p {margin-bottom:8px}",
+atob, 79,]) {
+try { sr.insertRule(k);
+msg += `|inserted ${k}`;
+} catch(e) { }
+}
+// leave off the close brace make sure it parses
+sr.insertRule("p {scroll-margin-left:5px");
+s6 = getComputedStyle(rootp);
+if(s6.scrollMarginLeft != "5px") msg += `|wrong s6 scrollMarginLeft after inserting no closing } ${s6.scrollMarginLeft}`;
 
 show.textContent = msg;
 } catch(e) { show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>");}

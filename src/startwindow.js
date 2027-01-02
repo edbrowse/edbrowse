@@ -4958,6 +4958,15 @@ insertRule(r, idx)
 {
     let list = this.cssRules;
     (typeof idx == "number" && idx >= 0 && idx <= list.length || (idx = 0));
+    if(typeof r != "string") {
+        throw new DOMException("Failed to parse css rule of type '" + typeof r + "'.", "SyntaxError");
+    }
+// oversimplistic syntax check, not a full parse of the rule.
+// Has to start with a reasonable character, have an open brace,
+// possibly stuff inside, then an optional close brace.
+    if(!/^\s*[a-zA-Z#.:\[][^{}]*{[^{}]*}?\s*$/.test(r)) {
+        throw new DOMException("Failed to parse css rule '" + r + "'.", "SyntaxError");
+    }
     const z = new CSSRule;
     z.cssText = r;
     if (idx == list.length) list.push(z);
