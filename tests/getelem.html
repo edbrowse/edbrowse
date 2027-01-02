@@ -227,6 +227,16 @@ if(typeof window.atob != "function") msg += "|atob was displaced";
 b.removeAttribute("id");
 if(typeof window.atob != "function") msg += "|atob was removed";
 
+// test toggleAttribute with or without force
+if(b.toggleAttribute("hidden") !== true || !b.hasAttribute("hidden")) msg += "|toggle on";
+if(b.getAttribute("hidden") !== "") msg += "|value not empty";
+if(b.toggleAttribute("hidden") !== false || b.hasAttribute("hidden")) msg += "|toggle off";
+if(b.toggleAttribute("hidden", false) !== false || b.hasAttribute("hidden")) msg += "|force off when off";
+if(b.toggleAttribute("hidden", true) !== true || !b.hasAttribute("hidden")) msg += "|force on when off";
+b.setAttribute("hidden", "x");
+if(b.toggleAttribute("hidden", true) !== true || b.getAttribute("hidden") != "x") msg += "|force on when on";
+if(b.toggleAttribute("hidden", false) !== false || b.hasAttribute("hidden")) msg += "|force off when on";
+
 doc = document.implementation.createHTMLDocument();
 if(doc.getElementById("show")) msg += "|ById isn't restricted to its document";
 span.id = "zebra";
@@ -294,7 +304,21 @@ q1.remove();
 b.appendChild(q1);
 if(ran) msg += "script reran after relink";
 
-show.innerHTML = msg;
+// an attribute made on its own, then attached
+ca = document.createAttribute("Data-Loose");
+if(!(ca instanceof Attr) || ca.name != "data-loose" || ca.value !== "") msg += `|createAttribute ${ca.name} ${ca.value}`;
+cd = document.createElement("div");
+if(cd.setAttributeNode(ca) !== null) msg += "|setAttributeNode of a new attribute did not return null";
+if(!cd.hasAttribute("data-loose") || cd.getAttribute("data-loose") !== "") msg += "|created attribute not set";
+ca = document.createAttribute("title");
+ca.value = "wombat";
+cd.setAttributeNode(ca);
+if(cd.title != "wombat" || cd.getAttribute("title") != "wombat") msg += "|created attribute with value";
+try { document.createAttribute("no good"); msg += "|createAttribute took a space"; }
+catch(e) { if(e.name != "InvalidCharacterError") msg += "|createAttribute threw " + e.name; }
+
+show.textContent = msg;
 } catch(e) { broken = true; show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>");}
 }
 </script>
+</body>

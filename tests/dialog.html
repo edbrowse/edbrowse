@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html>
+<body>
+<p id=show>start</p>
+<dialog id=d1>first</dialog>
+<dialog id=d2 open>second</dialog>
+<script>
+"use strict";
+// the dialog element: show, showModal, close and the close event
+try {
+let msg = "ok";
+const d1 = document.getElementById("d1"), d2 = document.getElementById("d2");
+if(!(d1 instanceof HTMLDialogElement)) msg += "|not an HTMLDialogElement";
+if(!(document.createElement("dialog") instanceof HTMLDialogElement)) msg += "|created dialog is not an HTMLDialogElement";
+if(d1.open !== false || d2.open !== true) msg += "|open from html";
+if(d1.returnValue !== "") msg += "|returnValue at start";
+
+d1.show();
+if(!d1.open || !d1.hasAttribute("open")) msg += "|show";
+d1.show();
+if(!d1.open) msg += "|show twice";
+try { d1.showModal(); msg += "|showModal on an open dialog"; }
+catch(e) { if(e.name != "InvalidStateError") msg += "|showModal threw " + e.name; }
+
+let closed = 0;
+d1.addEventListener("close", function(e) { ++closed; if(e.target != d1 || e.bubbles) msg += "|close event"; });
+d1.close("yes");
+if(d1.open || d1.hasAttribute("open")) msg += "|close";
+if(d1.returnValue != "yes") msg += "|returnValue " + d1.returnValue;
+if(closed) msg += "|close event came at once";
+d1.close("again");
+if(d1.returnValue != "yes") msg += "|close on a closed dialog changed returnValue";
+
+d1.showModal();
+if(!d1.open) msg += "|showModal";
+d1.showModal();
+d1.close();
+if(d1.open || d1.returnValue != "yes") msg += "|close after showModal";
+d1.show();
+d1.open = false;
+if(d1.hasAttribute("open")) msg += "|open = false";
+
+const loose = document.createElement("dialog");
+loose.show();
+if(!loose.open) msg += "|show on a loose dialog";
+loose.close();
+try { loose.showModal(); msg += "|showModal on a loose dialog"; }
+catch(e) { if(e.name != "InvalidStateError") msg += "|loose showModal threw " + e.name; }
+
+setTimeout(function() {
+    // one for each close that did something; not for the one on a closed dialog
+    if(closed != 2) msg += "|close events " + closed;
+    show.textContent = msg;
+}, 50);
+} catch(e) { show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>");}
+</script>
+</body>
+</html>

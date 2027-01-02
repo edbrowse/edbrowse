@@ -262,17 +262,76 @@ if(s6.color != "rgb(255, 0, 0)") msg += `|shadow color not red ${s6.color}`;
 rootstyle.textContent = "td { margin-top:4px} p { font-family:arial}";
 if(root.styleSheets.length != 1) msg += `|shadow styleSheets length after td ${root.styleSheets.length}`;
 if(root.styleSheets[0].cssRules[0].cssText.substr(0, 4) != "td {") msg += `|first root rule after td ${root.styleSheets[0].cssRules[0].cssText}`;
-s6a = getComputedStyle(rootp);
-if(s6a.borderStyle != "none") msg += `|wrong s6a borderStyle ${s6a.borderStyle}`;
-if(s6a.borderTopLeftRadius != "0px") msg += `|bad s6a top left radius ${s6a.borderTopLeftRadius}`;
+s6 = getComputedStyle(rootp);
+if(s6.borderStyle != "none") msg += `|wrong s6 borderStyle ${s6.borderStyle}`;
+if(s6.borderTopLeftRadius != "0px") msg += `|bad s6 top left radius ${s6.borderTopLeftRadius}`;
 // now apply the new rules
-if(s6a.font != "20px arial") msg += `|bad s6a font ${s6a.font}`;
+if(s6.font != "20px arial") msg += `|bad s6a font ${s6a.font}`;
 // we can have no rules and that's ok
 rootstyle.textContent = "";
 if(root.styleSheets.length != 1) msg += `|shadow styleSheets length after "" ${root.styleSheets.length}`;
 if(root.styleSheets[0].cssRules.length != 0) msg += `|${root.styleSheets[0].cssRules.length} rules found after ""`;
 
-show.innerHTML = msg;
+/* We've seen that styleSheets is live, as we add or modify the style nodes in the tree.
+And yet we can modify these rules.
+Other live arrays don't work like that.
+Other live arrays are readonly.
+What does it mean to insert or delete a rule?
+Is it retrolive?
+Does it create or remove the corresponding style node in the tree?
+Does it take effect relative to getComputedStyle?
+Does it take effect relative to display on the screen?
+We don't know.
+This merely tests the ability to add and remove rules,
+without concern for side effects. */
+sr = root.styleSheets[0];
+if(sr.insertRule("a{}") !== 0) msg += "|insertRule return";
+if(sr.insertRule("b{}", 1) !== 1) msg += "|insertRule at 1";
+if(sr.cssRules.length != 2) msg += "|two rules";
+sr.deleteRule(0);
+if(sr.cssRules.length != 1) msg += "|deleteRule";
+try { sr.deleteRule(5); msg += "|deleteRule out of range"; }
+catch(e) { if(e.name != "IndexSizeError") msg += "|deleteRule threw " + e.name; }
+// you may recall from queryselector.html that you can leave off closing ) or }
+// and chrome is ok with that.
+sr.insertRule("td {margin-top:17px");
+if(sr.cssRules.length != 2) msg += "|adding a rule with no closing brace";
+
+// put the root style node back to border black
+rootstyle.textContent = "p {border: 1px solid black;} td { margin-top:7px} th {margin-top:8px}";
+// this simple change to the node rebuilds the style sheets - the previous cssRules is lost
+if(root.styleSheets.length != 1 || root.styleSheets[0] == sr) msg += "|rebuild of styleSheets";
+sr = root.styleSheets[0];
+if(sr.cssRules.length != 3 || sr.cssRules[2].cssText.substr(0,4) != "th {") msg += "|3 rules after rebuild";
+// reconfirm the solid black border
+s6 = getComputedStyle(rootp);
+if(s6.borderStyle != "solid") msg += `|wrong s6 borderStyle after rebuild ${s6.borderStyle}`;
+// delete that first border rule but not the others
+sr.deleteRule(0);
+if(sr.cssRules.length != 2 || sr.cssRules[1].cssText.substr(0,4) != "th {") msg += "|td and th left";
+// but the style node that created these rules is undisturbed
+if(rootstyle.textContent.substr(0,3) != "p {") msg += `|style node changed to ${rootstyle.textContent} after deleteRule`;
+// look again at paragraph border
+s6 = getComputedStyle(rootp);
+if(s6.borderStyle != "none") msg += `|wrong s6 borderStyle after deleting the solid rule ${s6.borderStyle}`;
+sr.insertRule("p {margin-bottom:17px}", 1);
+s6 = getComputedStyle(rootp);
+if(s6.marginBottom != "17px") msg += `|wrong s6 marginBottom after inserting the 17 rule ${s6.marginBottom}`;
+// all of these should throw an error
+for(const k of ["", "no braces",
+"p {margin:7px}}",
+"p margin:7}", "p {margin-top:7px} p {margin-bottom:8px}",
+atob, 79,]) {
+try { sr.insertRule(k);
+msg += `|inserted ${k}`;
+} catch(e) { }
+}
+// leave off the close brace make sure it parses
+sr.insertRule("p {scroll-margin-left:5px");
+s6 = getComputedStyle(rootp);
+if(s6.scrollMarginLeft != "5px") msg += `|wrong s6 scrollMarginLeft after inserting no closing } ${s6.scrollMarginLeft}`;
+
+show.textContent = msg;
 } catch(e) { show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>");}
 </script>
 </body>

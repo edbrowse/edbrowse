@@ -645,6 +645,10 @@ function dispatchEvent(e)
     e.eventPhase = 0;
     e.target = this;
     const pathway = [];
+    // What a node sees as the target; this changes when an event leaves a
+    // shadow tree, then the host is the target.
+    const retarget = new Map;
+    let outer_target = this;
     // When handlers fire, or there are issues, print those at db3.
     // If we are simply tracking through the dispatch algorithm, then db4.
     let dbg3 = () => undefined;
@@ -652,12 +656,17 @@ function dispatchEvent(e)
 
     const runEventHandler = (n, h, inline=false) => {
         e.currentTarget = n;
+        e.target = retarget.get(n) ?? outer_target;
         const istarget = n == e.target;
         // handler info for debug
         const hd = inline ? "inline handler" : `handler ${h.ehsn}`;
         let f;
         if (inline) {
-            if (typeof h === "function") f = h.bind(n);
+            // window.onerror is called with the pieces of an ErrorEvent
+            if (typeof h === "function" && e.type === "error" &&
+            n.window === n && "lineno" in e)
+                f = (e) => h.call(n, e.message, e.filename, e.lineno, e.colno, e.error);
+            else if (typeof h === "function") f = h.bind(n);
         }
         // Should be bound to the node
         else if (typeof h.callback == "function") f = h.callback.bind(n);
@@ -690,7 +699,8 @@ function dispatchEvent(e)
         // Events added by listeners ignore return values these days
         if (inline) {
             const special = e.type === "error";
-            if (r === undefined) r = true;
+            // onerror cancels by returning true; nothing returned is not a cancel
+            if (r === undefined) r = !special;
             if ((!special && !r) || (special && r)) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
@@ -740,8 +750,24 @@ function dispatchEvent(e)
     // build the path from target up to window
     if (this.nodeType !== undefined) {
         let t;
+        let shadow_stop = false;
         for (t = this; t; t = t.parentNode) {
             pathway.push(t);
+            retarget.set(t, outer_target);
+            // Remember what the user activated, for elementFromPoint().
+            if (e.isTrusted && e.type == "click" &&
+            (t.nodeType == 9 || t.eb$shadowNode))
+                Object.defineProperty(t, "eb$pointed",
+                {value: outer_target, writable: true, configurable: true});
+            // A shadow root has no parent. A composed event goes on to the
+            // host and up from there, any other event stops here.
+            if (t.eb$shadowNode && !t.parentNode) {
+                if (!e.composed) { shadow_stop = true; break; }
+                t = outer_target = t.eb$shadowNode;
+                pathway.push(t);
+                retarget.set(t, t);
+                continue;
+            }
             // don't go past document
             if (t.nodeType == 9) break;
             // or through a frame and up into a higher frame
@@ -772,7 +798,9 @@ function dispatchEvent(e)
         handler is or might be. There is no parent so we stop here.
         Even if there was a parent we should still stop here, as above.
         In this case it is not document and there is no defaultView. */
-        if (t.nodeType == 1) // must be a frame
+        if (shadow_stop) // nothing above the shadow root
+            ;
+        else if (t.nodeType == 1) // must be a frame
             pathway.push(t);
         else // must be the document
             pathway.push(t.defaultView);
@@ -780,6 +808,8 @@ function dispatchEvent(e)
         // no node type so assume it's a window or similar, just a target
         pathway.push(this);
     }
+    // for composedPath()
+    e.eb$path = pathway;
     const our_eval = (pathway[pathway.length-1].eval?
         pathway[pathway.length-1].eval :
         my$win().eval);
@@ -792,6 +822,11 @@ function dispatchEvent(e)
     This is target only, so bubbles and eb$captures are false.
     Still, handlers attached to script will run, in the prescribed order. */
 
+    // If the event does not capture or bubble, it still runs on its targets.
+    // That is the base node, and each shadow host that it passes through.
+    const targets = pathway.filter((n) => retarget.get(n) === n);
+    if (!targets.length) targets.push(pathway[0]);
+
     const states = [
         // Initial phase, nothing to do here
         () => true,
@@ -801,7 +836,7 @@ function dispatchEvent(e)
                 return pathway.slice(0).reverse().every(runHandlerArray);
             else {
                 dbg4("not capturing, base node only");
-                return runHandlerArray(pathway[0])
+                return targets.slice(0).reverse().every(runHandlerArray);
             }
         },
         // target phase
@@ -818,7 +853,7 @@ function dispatchEvent(e)
                 return pathway.slice(0).every(runHandlerArray);
             else {
                 dbg4("not bubbling, base node only");
-                return runHandlerArray(pathway[0])
+                return targets.every(runHandlerArray);
             }
         }
     ];
@@ -836,6 +871,7 @@ function dispatchEvent(e)
         was, or is to be, prevented
     */
     e.eventPhase = 4;
+    e.eb$path = null;
     dbg3(`return ${!e.defaultPrevented}`);
     e.eventPhase = 3; // put it back in case it matters
     return !e.defaultPrevented;
@@ -1075,6 +1111,13 @@ if(rc == NodeFilter.FILTER_ACCEPT) { this.currentNode = a; return a; }
 return null;
 }
 return o;
+}
+
+// the first slot of that name in a shadow root
+function eb$slotfor(root, name) {
+    for(const t of gebtn(root, "slot", true, false))
+        if((t.getAttribute("name") || "") == name) return t;
+    return null;
 }
 
 function logtime (debug, level, obj) {
@@ -1745,6 +1788,10 @@ That is what script+ is for, and so far the only place we use + */
             alert3(`script type ${c.type} not executed`);
             continue;
         }
+        if(c.noModule) {
+            alert3("script nomodule not executed");
+            continue;
+        }
         alert3("exec attached")
         d.currentScript = c;
         try {
@@ -2074,6 +2121,14 @@ then we don't clone it. */
             }
         }
 
+        // Once a template's content has been read, its children live in that
+        // fragment, not under the template, so clone the fragment as well.
+        if (deep && !mode && node1.nodeName == "TEMPLATE" && node1.content$2) {
+            const f = clone1(node1.content$2, 0);
+            f.ownerDocument = node1.content$2.ownerDocument;
+            Object.defineProperty(node2, "content$2", {value:f});
+        }
+
         if (node2.nodeType == 1) {
             if (node2.nodeName == "FORM" ||
             node2.nodeName == "FIELDSET"             ) formReindex(node2);
@@ -2265,7 +2320,8 @@ function structuredClone(obj, options)
 this.generalbar = {}
 Object.defineProperty(generalbar, "visible", {value:true})
 
-function cssGather(base) {
+function cssGather(base)
+{
     const shadow = (base.nodeName != "WINDOW");
     const thisfile = (shadow ? my$win() : base).eb$base;
     let css_all = "";
@@ -2293,17 +2349,51 @@ function cssGather(base) {
     if(css_all == base.last$css_all) return;
     base.last$css_all = css_all;
     Object.defineProperty(base, "last$css", {enumerable:false});
-    cssDocLoad((shadow ? -base.eb$seqno : base.eb$ctx), css_all);
+    cssDocLoad((shadow ? -base.eb$seqno : base.eb$ctx), css_all, true);
 }
 
-function makeSheets(w, all) {
+/*********************************************************************
+This function is the reverse of the above.
+Using the above, we gathered all the nodes in the tree that are style or link,
+put all the rules together, compiled them in C,
+and made the styleSheets almost as an after thought.
+Now javascript has modified those sheets. Added rules, removed rules.
+Gather the rules from the styleSheets, put them together, and pass them
+over to C for compilation.
+Do not rebuild the styleSheets from these rules; they are already built.
+*********************************************************************/
+function cssGather_r(ruleset)
+{
+    const w = ruleset.eb$owner;
+    if(!w) return;
+    const shadow = (w.nodeName != "WINDOW");
+    const d = !shadow ? w.document : w;
+    const ss = d.styleSheets;
+    if(!ss || !ss.length) return;
+    let all = "";
+    ss.forEach(sheet => {
+        sheet.cssRules.forEach(rule => {
+            let y = rule.cssText;
+// watch out! We have to allow for no closing brace.
+            if(!/}\s*$/.test(y)) y += '}';
+// We don't need newlines here but I insert them to make it more readable.
+            y += '\n';
+            all += y;
+        });
+    });
+    cssDocLoad((shadow ? -w.eb$seqno : w.eb$ctx), all, false);
+}
+
+function makeSheets(w, all)
+{
+    const w0 = w;
     const d = w.nodeName == "WINDOW" ? w.document : w;
     const ss = d.styleSheets;
     if(d == w) w = my$win();
     ss.length = 0; // squash and rebuild
     const a = all.split('\n');
     // last rule ends in newline of course, but then split leaves
-    // an extra line after that.
+    // an extra entry after that.
     if(a.length) a.pop();
     let nss = null; // new style sheet
     const stack = [];
@@ -2322,12 +2412,14 @@ function makeSheets(w, all) {
         case '0':
             stack.length = 0;
             nss = new w.CSSStyleSheet;
+            nss.eb$owner = w0;
             stack.push(nss);
             ss.push(nss);
             nss.src = line.substr(9).replace(/ *[-+] *{}/,"");
             break;
         case '1':
             nss = new w.CSSStyleSheet;
+            nss.eb$owner = w0;
             stack.push(nss);
             ss.push(nss);
             nss.src = line.substr(9).replace(/ *[-+] *{}/,"");
@@ -2546,57 +2638,6 @@ if(typeof s == "number") s = s.toString();
 if(typeof s != "string") return null;
 return s.replace(/([\\()\[\]{}.#])/g, function(a,b){ return "\\"+b})
 }}
-
-// Internationalization method, this is a stub, English only.
-// Only date and numbers, the most common.
-
-function Intl_dt(w) {
-alert3("Int_datetime("+w+")");
-this.locale = w;
-}
-Object.defineProperty(Intl_dt.prototype, "format", {value:function(d) {
-if(typeof d != "object") return ""
-if(typeof d.getYear != "function") return ""
-return `${d.getMonth()+1}/${d.getDate()}/${d.getYear()+1900}`;
-}})
-
-function Intl_num(w) {
-alert3("Int_number("+w+")");
-this.locale = w;
-}
-Object.defineProperty(Intl_num.prototype, "format", {value:function(n) {
-if(typeof n != "number") return "NaN";
-var sign = '';
-if(n < 0) sign = '-', n = -n;
-var m = Math.floor(n), r = n - m, s = "";
-if(r) {
-s = r + "", s = s.substr(1);
-// lots of possible round off errors here
-// 37.40000000000238 becomes 37.4
-s = s.replace(/\.*000000.*/, "")
-// 54.99999999373 becomes 55
-if(s.match(/^\.999999/))
-s = "", ++m;
-// 37.39999999378 becomes 37.4, not so easy to do
-if(s.match(/999999/)) {
-s = s.replace(/999999.*/, "")
-var l = s.length - 1;
-s = s.substr(0,l) + (1 + parseInt(s.substr(l)));
-}
-}
-while(m >= 1000) {
-r = m % 1000;
-r = r + "";
-while(r.length < 3) r = '0' + r;
-s = ',' + r + s;
-m = Math.floor(m/1000)
-}
-return sign + m + s;
-}})
-
-function Intl() {}
-Object.defineProperty(Intl, "DateTimeFormat", {value:Intl_dt})
-Object.defineProperty(Intl, "NumberFormat", {value:Intl_num})
 
 // Returns default port as an integer, based on protocol.
 // Used by the URL class below, but other places as well.
@@ -2866,1160 +2907,12 @@ style sheets whenever you call getComputedStyle(). */
     }
 }
 
-// placeholder for URL class. This has to be here for the Blob code.
-this.URL = {};
-
 // Code beyond this point is third party - necessary for the operation of the browser.
 // If you want to grab a more recent snapshot, and you're not sure
 // what I had to change to make it work, look for my$win().
-// I also have to change the Request class, so bodyUsed is set
-// in the constructor not in the prototype.
-// This lets us freeze Request.prototype, as we must,
-// and still update bodyUsed as the Request is processed.
-
-// NextSection
-// TextDecoder TextEncoder   https://github.com/anonyco/FastestSmallestTextEncoderDecoder
-// There is a minimized version, which I don't use here.
-
-/** @define {boolean} */
-var ENCODEINTO_BUILD = false;
-
-(function(window){
-	"use strict";
-	//var log = Math.log;
-	//var LN2 = Math.LN2;
-	//var clz32 = Math.clz32 || function(x) {return 31 - log(x >> 0) / LN2 | 0};
-	var fromCharCode = String.fromCharCode;
-	var Object_prototype_toString = ({}).toString;
-	var sharedArrayBufferString = Object_prototype_toString.call(window["SharedArrayBuffer"]);
-	var undefinedObjectString = Object_prototype_toString();
-	var NativeUint8Array = window.Uint8Array;
-	var patchedU8Array = NativeUint8Array || Array;
-	var nativeArrayBuffer = NativeUint8Array ? ArrayBuffer : patchedU8Array;
-	var arrayBuffer_isView = nativeArrayBuffer.isView || function(x) {return x && "length" in x};
-	var arrayBufferString = Object_prototype_toString.call(nativeArrayBuffer.prototype);
-	var window_encodeURIComponent = encodeURIComponent;
-	var window_parseInt = parseInt;
-	var TextEncoderPrototype = TextEncoder["prototype"];
-	var GlobalTextEncoder = window["TextEncoder"];
-	var decoderRegexp = /[\xc0-\xff][\x80-\xbf]+|[\x80-\xff]/g;
-	var encoderRegexp = /[\x80-\uD7ff\uDC00-\uFFFF]|[\uD800-\uDBFF][\uDC00-\uDFFF]?/g;
-	var tmpBufferU16 = new (NativeUint8Array ? Uint16Array : patchedU8Array)(32);
-	var globalTextEncoderPrototype;
-	var globalTextEncoderInstance;
-	
-	/*function decoderReplacer(encoded) {
-		var cp0 = encoded.charCodeAt(0), codePoint=0x110000, i=0, stringLen=encoded.length|0, result="";
-		switch(cp0 >> 4) {
-			// no 1 byte sequences
-			case 12:
-			case 13:
-				codePoint = ((cp0 & 0x1F) << 6) | (encoded.charCodeAt(1) & 0x3F);
-				i = codePoint < 0x80 ? 0 : 2;
-				break;
-			case 14:
-				codePoint = ((cp0 & 0x0F) << 12) | ((encoded.charCodeAt(1) & 0x3F) << 6) | (encoded.charCodeAt(2) & 0x3F);
-				i = codePoint < 0x800 ? 0 : 3;
-				break;
-			case 15:
-				if ((cp0 >> 3) === 30) {
-					codePoint = ((cp0 & 0x07) << 18) | ((encoded.charCodeAt(1) & 0x3F) << 12) | ((encoded.charCodeAt(2) & 0x3F) << 6) | (encoded.charCodeAt(3) & 0x3F);
-					i = codePoint < 0x10000 ? 0 : 4;
-				}
-		}
-		if (i) {
-		    if (stringLen < i) {
-		    	i = 0;
-		    } else if (codePoint < 0x10000) { // BMP code point
-				result = fromCharCode(codePoint);
-			} else if (codePoint < 0x110000) {
-				codePoint = codePoint - 0x10080|0;//- 0x10000|0;
-				result = fromCharCode(
-					(codePoint >> 10) + 0xD800|0,  // highSurrogate
-					(codePoint & 0x3ff) + 0xDC00|0 // lowSurrogate
-				);
-			} else i = 0; // to fill it in with INVALIDs
-		}
-		
-		for (; i < stringLen; i=i+1|0) result += "\ufffd"; // fill rest with replacement character
-		
-		return result;
-	}*/
-	function TextDecoder(){};
-	TextDecoder["prototype"]["decode"] = function(inputArrayOrBuffer){
-		var inputAs8 = inputArrayOrBuffer, asObjectString;
-		if (!arrayBuffer_isView(inputAs8)) {
-			asObjectString = Object_prototype_toString.call(inputAs8);
-			if (asObjectString !== arrayBufferString && asObjectString !== sharedArrayBufferString && asObjectString !== undefinedObjectString)
-				throw TypeError("Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'");
-			inputAs8 = NativeUint8Array ? new patchedU8Array(inputAs8) : inputAs8 || [];
-		}
-		
-		var resultingString="", tmpStr="", index=0, len=inputAs8.length|0, lenMinus32=len-32|0, nextEnd=0, nextStop=0, cp0=0, codePoint=0, minBits=0, cp1=0, pos=0, tmp=-1;
-		// Note that tmp represents the 2nd half of a surrogate pair incase a surrogate gets divided between blocks
-		for (; index < len; ) {
-			nextEnd = index <= lenMinus32 ? 32 : len - index|0;
-			for (; pos < nextEnd; index=index+1|0, pos=pos+1|0) {
-				cp0 = inputAs8[index] & 0xff;
-				switch(cp0 >> 4) {
-					case 15:
-						cp1 = inputAs8[index=index+1|0] & 0xff;
-						if ((cp1 >> 6) !== 0b10 || 0b11110111 < cp0) {
-							index = index - 1|0;
-							break;
-						}
-						codePoint = ((cp0 & 0b111) << 6) | (cp1 & 0b00111111);
-						minBits = 5; // 20 ensures it never passes -> all invalid replacements
-						cp0 = 0x100; //  keep track of th bit size
-					case 14:
-						cp1 = inputAs8[index=index+1|0] & 0xff;
-						codePoint <<= 6;
-						codePoint |= ((cp0 & 0b1111) << 6) | (cp1 & 0b00111111);
-						minBits = (cp1 >> 6) === 0b10 ? minBits + 4|0 : 24; // 24 ensures it never passes -> all invalid replacements
-						cp0 = (cp0 + 0x100) & 0x300; // keep track of th bit size
-					case 13:
-					case 12:
-						cp1 = inputAs8[index=index+1|0] & 0xff;
-						codePoint <<= 6;
-						codePoint |= ((cp0 & 0b11111) << 6) | cp1 & 0b00111111;
-						minBits = minBits + 7|0;
-						
-						// Now, process the code point
-						if (index < len && (cp1 >> 6) === 0b10 && (codePoint >> minBits) && codePoint < 0x110000) {
-							cp0 = codePoint;
-							codePoint = codePoint - 0x10000|0;
-							if (0 <= codePoint/*0xffff < codePoint*/) { // BMP code point
-								//nextEnd = nextEnd - 1|0;
-								
-								tmp = (codePoint >> 10) + 0xD800|0;   // highSurrogate
-								cp0 = (codePoint & 0x3ff) + 0xDC00|0; // lowSurrogate (will be inserted later in the switch-statement)
-								
-								if (pos < 31) { // notice 31 instead of 32
-									tmpBufferU16[pos] = tmp;
-									pos = pos + 1|0;
-									tmp = -1;
-								}  else {// else, we are at the end of the inputAs8 and let tmp0 be filled in later on
-									// NOTE that cp1 is being used as a temporary variable for the swapping of tmp with cp0
-									cp1 = tmp;
-									tmp = cp0;
-									cp0 = cp1;
-								}
-							} else nextEnd = nextEnd + 1|0; // because we are advancing i without advancing pos
-						} else {
-							// invalid code point means replacing the whole thing with null replacement characters
-							cp0 >>= 8;
-							index = index - cp0 - 1|0; // reset index  back to what it was before
-							cp0 = 0xfffd;
-						}
-						
-						
-						// Finally, reset the variables for the next go-around
-						minBits = 0;
-						codePoint = 0;
-						nextEnd = index <= lenMinus32 ? 32 : len - index|0;
-					/*case 11:
-					case 10:
-					case 9:
-					case 8:
-						codePoint ? codePoint = 0 : cp0 = 0xfffd; // fill with invalid replacement character
-					case 7:
-					case 6:
-					case 5:
-					case 4:
-					case 3:
-					case 2:
-					case 1:
-					case 0:
-						tmpBufferU16[pos] = cp0;
-						continue;*/
-					default:
-						tmpBufferU16[pos] = cp0; // fill with invalid replacement character
-						continue;
-					case 11:
-					case 10:
-					case 9:
-					case 8:
-				}
-				tmpBufferU16[pos] = 0xfffd; // fill with invalid replacement character
-			}
-			tmpStr += fromCharCode(
-				tmpBufferU16[ 0], tmpBufferU16[ 1], tmpBufferU16[ 2], tmpBufferU16[ 3], tmpBufferU16[ 4], tmpBufferU16[ 5], tmpBufferU16[ 6], tmpBufferU16[ 7],
-				tmpBufferU16[ 8], tmpBufferU16[ 9], tmpBufferU16[10], tmpBufferU16[11], tmpBufferU16[12], tmpBufferU16[13], tmpBufferU16[14], tmpBufferU16[15],
-				tmpBufferU16[16], tmpBufferU16[17], tmpBufferU16[18], tmpBufferU16[19], tmpBufferU16[20], tmpBufferU16[21], tmpBufferU16[22], tmpBufferU16[23],
-				tmpBufferU16[24], tmpBufferU16[25], tmpBufferU16[26], tmpBufferU16[27], tmpBufferU16[28], tmpBufferU16[29], tmpBufferU16[30], tmpBufferU16[31]
-			);
-			if (pos < 32) tmpStr = tmpStr.slice(0, pos-32|0);//-(32-pos));
-			if (index < len) {
-				//fromCharCode.apply(0, tmpBufferU16 : NativeUint8Array ?  tmpBufferU16.subarray(0,pos) : tmpBufferU16.slice(0,pos));
-				tmpBufferU16[0] = tmp;
-				pos = (~tmp) >>> 31;//tmp !== -1 ? 1 : 0;
-				tmp = -1;
-				
-				if (tmpStr.length < resultingString.length) continue;
-			} else if (tmp !== -1) {
-				tmpStr += fromCharCode(tmp);
-			}
-			
-			resultingString += tmpStr;
-			tmpStr = "";
-		}
-
-		return resultingString;
-	}
-	//////////////////////////////////////////////////////////////////////////////////////
-	function encoderReplacer(nonAsciiChars){
-		// make the UTF string into a binary UTF-8 encoded string
-		var point = nonAsciiChars.charCodeAt(0)|0;
-		if (0xD800 <= point) {
-			if (point <= 0xDBFF) {
-				var nextcode = nonAsciiChars.charCodeAt(1)|0; // defaults to 0 when NaN, causing null replacement character
-				
-				if (0xDC00 <= nextcode && nextcode <= 0xDFFF) {
-					//point = ((point - 0xD800)<<10) + nextcode - 0xDC00 + 0x10000|0;
-					point = (point<<10) + nextcode - 0x35fdc00|0;
-					if (point > 0xffff)
-						return fromCharCode(
-							(0x1e/*0b11110*/<<3) | (point>>18),
-							(0x2/*0b10*/<<6) | ((point>>12)&0x3f/*0b00111111*/),
-							(0x2/*0b10*/<<6) | ((point>>6)&0x3f/*0b00111111*/),
-							(0x2/*0b10*/<<6) | (point&0x3f/*0b00111111*/)
-						);
-				} else point = 65533/*0b1111111111111101*/;//return '\xEF\xBF\xBD';//fromCharCode(0xef, 0xbf, 0xbd);
-			} else if (point <= 0xDFFF) {
-				point = 65533/*0b1111111111111101*/;//return '\xEF\xBF\xBD';//fromCharCode(0xef, 0xbf, 0xbd);
-			}
-		}
-		/*if (point <= 0x007f) return nonAsciiChars;
-		else */if (point <= 0x07ff) {
-			return fromCharCode((0x6<<5)|(point>>6), (0x2<<6)|(point&0x3f));
-		} else return fromCharCode(
-			(0xe/*0b1110*/<<4) | (point>>12),
-			(0x2/*0b10*/<<6) | ((point>>6)&0x3f/*0b00111111*/),
-			(0x2/*0b10*/<<6) | (point&0x3f/*0b00111111*/)
-		);
-	}
-	function TextEncoder(){};
-	TextEncoderPrototype["encode"] = function(inputString){
-		// 0xc0 => 0b11000000; 0xff => 0b11111111; 0xc0-0xff => 0b11xxxxxx
-		// 0x80 => 0b10000000; 0xbf => 0b10111111; 0x80-0xbf => 0b10xxxxxx
-		var encodedString = inputString === void 0 ? "" : ("" + inputString), len=encodedString.length|0;
-		var result=new patchedU8Array((len << 1) + 8|0), tmpResult;
-		var i=0, pos=0, point=0, nextcode=0;
-		var upgradededArraySize=!NativeUint8Array; // normal arrays are auto-expanding
-		for (i=0; i<len; i=i+1|0, pos=pos+1|0) {
-			point = encodedString.charCodeAt(i)|0;
-			if (point <= 0x007f) {
-				result[pos] = point;
-			} else if (point <= 0x07ff) {
-				result[pos] = (0x6<<5)|(point>>6);
-				result[pos=pos+1|0] = (0x2<<6)|(point&0x3f);
-			} else {
-				widenCheck: {
-					if (0xD800 <= point) {
-						if (point <= 0xDBFF) {
-							nextcode = encodedString.charCodeAt(i=i+1|0)|0; // defaults to 0 when NaN, causing null replacement character
-							
-							if (0xDC00 <= nextcode && nextcode <= 0xDFFF) {
-								//point = ((point - 0xD800)<<10) + nextcode - 0xDC00 + 0x10000|0;
-								point = (point<<10) + nextcode - 0x35fdc00|0;
-								if (point > 0xffff) {
-									result[pos] = (0x1e/*0b11110*/<<3) | (point>>18);
-									result[pos=pos+1|0] = (0x2/*0b10*/<<6) | ((point>>12)&0x3f/*0b00111111*/);
-									result[pos=pos+1|0] = (0x2/*0b10*/<<6) | ((point>>6)&0x3f/*0b00111111*/);
-									result[pos=pos+1|0] = (0x2/*0b10*/<<6) | (point&0x3f/*0b00111111*/);
-									continue;
-								}
-								break widenCheck;
-							}
-							point = 65533/*0b1111111111111101*/;//return '\xEF\xBF\xBD';//fromCharCode(0xef, 0xbf, 0xbd);
-						} else if (point <= 0xDFFF) {
-							point = 65533/*0b1111111111111101*/;//return '\xEF\xBF\xBD';//fromCharCode(0xef, 0xbf, 0xbd);
-						}
-					}
-					if (!upgradededArraySize && (i << 1) < pos && (i << 1) < (pos - 7|0)) {
-						upgradededArraySize = true;
-						tmpResult = new patchedU8Array(len * 3);
-						tmpResult.set( result );
-						result = tmpResult;
-					}
-				}
-				result[pos] = (0xe/*0b1110*/<<4) | (point>>12);
-				result[pos=pos+1|0] =(0x2/*0b10*/<<6) | ((point>>6)&0x3f/*0b00111111*/);
-				result[pos=pos+1|0] =(0x2/*0b10*/<<6) | (point&0x3f/*0b00111111*/);
-			}
-		}
-		return NativeUint8Array ? result.subarray(0, pos) : result.slice(0, pos);
-	};
-	function polyfill_encodeInto(inputString, u8Arr) {
-		var encodedString = inputString === void 0 ?  "" : ("" + inputString).replace(encoderRegexp, encoderReplacer);
-		var len=encodedString.length|0, i=0, char=0, read=0, u8ArrLen = u8Arr.length|0, inputLength=inputString.length|0;
-		if (u8ArrLen < len) len=u8ArrLen;
-		putChars: {
-			for (; i<len; i=i+1|0) {
-				char = encodedString.charCodeAt(i) |0;
-				switch(char >> 4) {
-					case 0:
-					case 1:
-					case 2:
-					case 3:
-					case 4:
-					case 5:
-					case 6:
-					case 7:
-						read = read + 1|0;
-						// extension points:
-					case 8:
-					case 9:
-					case 10:
-					case 11:
-						break;
-					case 12:
-					case 13:
-						if ((i+1|0) < u8ArrLen) {
-							read = read + 1|0;
-							break;
-						}
-					case 14:
-						if ((i+2|0) < u8ArrLen) {
-							//if (!(char === 0xEF && encodedString.substr(i+1|0,2) === "\xBF\xBD"))
-							read = read + 1|0;
-							break;
-						}
-					case 15:
-						if ((i+3|0) < u8ArrLen) {
-							read = read + 1|0;
-							break;
-						}
-					default:
-						break putChars;
-				}
-				//read = read + ((char >> 6) !== 2) |0;
-				u8Arr[i] = char;
-			}
-		}
-		return {"written": i, "read": inputLength < read ? inputLength : read};
-		// 0xc0 => 0b11000000; 0xff => 0b11111111; 0xc0-0xff => 0b11xxxxxx
-		// 0x80 => 0b10000000; 0xbf => 0b10111111; 0x80-0xbf => 0b10xxxxxx
-		/*var encodedString = typeof inputString == "string" ? inputString : inputString === void 0 ?  "" : "" + inputString;
-		var encodedLen = encodedString.length|0, u8LenLeft=u8Arr.length|0;
-		var i=-1, read=-1, code=0, point=0, nextcode=0;
-		tryFast: if (2 < encodedLen && encodedLen < (u8LenLeft >> 1)) {
-			// Skip the normal checks because we can almost certainly fit the string inside the existing buffer
-			while (1) {		// make the UTF string into a binary UTF-8 encoded string
-				point = encodedString.charCodeAt(read = read + 1|0)|0;
-				
-				if (point <= 0x007f) {
-					if (point === 0 && encodedLen <= read) {
-						read = read - 1|0;
-						break; // we have reached the end of the string
-					}
-					u8Arr[i=i+1|0] = point;
-				} else if (point <= 0x07ff) {
-					u8Arr[i=i+1|0] = (0x6<<5)|(point>>6);
-					u8Arr[i=i+1|0] = (0x2<<6)|(point&0x3f);
-				} else {
-					if (0xD800 <= point && point <= 0xDBFF) {
-						nextcode = encodedString.charCodeAt(read)|0; // defaults to 0 when NaN, causing null replacement character
-						
-						if (0xDC00 <= nextcode && nextcode <= 0xDFFF) {
-							read = read + 1|0;
-							//point = ((point - 0xD800)<<10) + nextcode - 0xDC00 + 0x10000|0;
-							point = (point<<10) + nextcode - 0x35fdc00|0;
-							if (point > 0xffff) {
-								u8Arr[i=i+1|0] = (0x1e<<3) | (point>>18);
-								u8Arr[i=i+1|0] = (0x2<<6) | ((point>>12)&0x3f);
-								u8Arr[i=i+1|0] = (0x2<<6) | ((point>>6)&0x3f);
-								u8Arr[i=i+1|0] = (0x2<<6) | (point&0x3f);
-								continue;
-							}
-						} else if (nextcode === 0 && encodedLen <= read) {
-							break; // we have reached the end of the string
-						} else {
-							point = 65533;//0b1111111111111101; // invalid replacement character
-						}
-					}
-					u8Arr[i=i+1|0] = (0xe<<4) | (point>>12);
-					u8Arr[i=i+1|0] = (0x2<<6) | ((point>>6)&0x3f);
-					u8Arr[i=i+1|0] = (0x2<<6) | (point&0x3f);
-					if (u8LenLeft < (i + ((encodedLen - read) << 1)|0)) {
-						// These 3x chars are the only way to inflate the size to 3x
-						u8LenLeft = u8LenLeft - i|0;
-						break tryFast;
-					}
-				}
-			}
-			u8LenLeft = 0; // skip the next for-loop 
-		}
-		
-		
-		for (; 0 < u8LenLeft; ) {		// make the UTF string into a binary UTF-8 encoded string
-			point = encodedString.charCodeAt(read = read + 1|0)|0;
-			
-			if (point <= 0x007f) {
-				if (point === 0 && encodedLen <= read) {
-					read = read - 1|0;
-					break; // we have reached the end of the string
-				}
-				u8LenLeft = u8LenLeft - 1|0;
-				u8Arr[i=i+1|0] = point;
-			} else if (point <= 0x07ff) {
-				u8LenLeft = u8LenLeft - 2|0;
-				if (0 <= u8LenLeft) {
-					u8Arr[i=i+1|0] = (0x6<<5)|(point>>6);
-					u8Arr[i=i+1|0] = (0x2<<6)|(point&0x3f);
-				}
-			} else {
-				if (0xD800 <= point && point <= 0xDBFF) {
-					nextcode = encodedString.charCodeAt(read = read + 1|0)|0; // defaults to 0 when NaN, causing null replacement character
-					
-					if (0xDC00 <= nextcode) {
-						if (nextcode <= 0xDFFF) {
-							read = read + 1|0;
-							//point = ((point - 0xD800)<<10) + nextcode - 0xDC00 + 0x10000|0;
-							point = (point<<10) + nextcode - 0x35fdc00|0;
-							if (point > 0xffff) {
-								u8LenLeft = u8LenLeft - 4|0;
-								if (0 <= u8LenLeft) {
-									u8Arr[i=i+1|0] = (0x1e<<3) | (point>>18);
-									u8Arr[i=i+1|0] = (0x2<<6) | ((point>>12)&0x3f);
-									u8Arr[i=i+1|0] = (0x2<<6) | ((point>>6)&0x3f);
-									u8Arr[i=i+1|0] = (0x2<<6) | (point&0x3f);
-								}
-								continue;
-							}
-						} else if (point <= 0xDFFF) {
-							point = 65533/*0b1111111111111101*\/;//return '\xEF\xBF\xBD';//fromCharCode(0xef, 0xbf, 0xbd);
-						}
-					} else if (nextcode === 0 && encodedLen <= read) {
-						break; // we have reached the end of the string
-					} else {
-						point = 65533;//0b1111111111111101; // invalid replacement character
-					}
-				}
-				u8LenLeft = u8LenLeft - 3|0;
-				if (0 <= u8LenLeft) {
-					u8Arr[i=i+1|0] = (0xe<<<4) | (point>>12);
-					u8Arr[i=i+1|0] = (0x2<<6) | ((point>>6)&0x3f);
-					u8Arr[i=i+1|0] = (0x2<<6) | (point&0x3f);
-				}
-			}
-		} 
-		return {"read": read < 0 ? 0 : u8LenLeft < 0 ? read : read+1|0, "written": i < 0 ? 0 : i+1|0};*/
-	};
-	if (ENCODEINTO_BUILD) {
-		TextEncoderPrototype["encodeInto"] = polyfill_encodeInto;
-	}
-	
-	if (!GlobalTextEncoder) {
-		window["TextDecoder"] = TextDecoder;
-		window["TextEncoder"] = TextEncoder;
-	} else if (ENCODEINTO_BUILD && !(globalTextEncoderPrototype = GlobalTextEncoder["prototype"])["encodeInto"]) {
-		globalTextEncoderInstance = new GlobalTextEncoder;
-		globalTextEncoderPrototype["encodeInto"] = function(string, u8arr) {
-			// Unfortunately, there's no way I can think of to quickly extract the number of bits written and the number of bytes read and such
-			var strLen = string.length|0, u8Len = u8arr.length|0;
-			if (strLen < (u8Len >> 1)) { // in most circumstances, this means its safe. there are still edge-cases which are possible
-				// in many circumstances, we can use the faster native TextEncoder
-				var res8 = globalTextEncoderInstance["encode"](string);
-				var res8Len = res8.length|0;
-				if (res8Len < u8Len) { // if we dont have to worry about read/written
-					u8arr.set( res8 ); // every browser that supports TextEncoder also supports typedarray.prototype.set
-					return {
-						"read": strLen,
-						"written": res8.length|0
-					};
-				}
-			}
-			return polyfill_encodeInto(string, u8arr);
-		};
-	}
-})(typeof global == "" + void 0 ? typeof self == "" + void 0 ? this : self : global);
-
-// NextSection
-/* Blob.js
- * A Blob, File, FileReader & URL implementation.
- * 2019-04-19
- *
- * By Eli Grey, http://eligrey.com
- * By Jimmy Wärting, https://github.com/jimmywarting
- * License: MIT
- *   See https://github.com/eligrey/Blob.js/blob/master/LICENSE.md
- */
-
-;(function () {
-  var global = typeof window === 'object'
-      ? window : typeof self === 'object'
-      ? self : this
-
-  var BlobBuilder = global.BlobBuilder
-    || global.WebKitBlobBuilder
-    || global.MSBlobBuilder
-    || global.MozBlobBuilder
-
-  global.URL = global.URL || global.webkitURL || function (href, a) {
-  	a = document.createElement('a')
-  	a.href = href
-  	return a
-  }
-
-  var origBlob = global.Blob
-  var createObjectURL = URL.createObjectURL
-  var revokeObjectURL = URL.revokeObjectURL
-  var strTag = global.Symbol && global.Symbol.toStringTag
-  var blobSupported = false
-  var blobSupportsArrayBufferView = false
-  var arrayBufferSupported = !!global.ArrayBuffer
-  var blobBuilderSupported = BlobBuilder
-    && BlobBuilder.prototype.append
-    && BlobBuilder.prototype.getBlob
-
-  try {
-    // Check if Blob constructor is supported
-    blobSupported = new Blob(['ä']).size === 2
-
-    // Check if Blob constructor supports ArrayBufferViews
-    // Fails in Safari 6, so we need to map to ArrayBuffers there.
-    blobSupportsArrayBufferView = new Blob([new Uint8Array([1, 2])]).size === 2
-  } catch (e) {}
-
-  /**
-   * Helper function that maps ArrayBufferViews to ArrayBuffers
-   * Used by BlobBuilder constructor and old browsers that didn't
-   * support it in the Blob constructor.
-   */
-  function mapArrayBufferViews (ary) {
-    return ary.map(function (chunk) {
-      if (chunk.buffer instanceof ArrayBuffer) {
-        var buf = chunk.buffer
-
-        // if this is a subarray, make a copy so we only
-        // include the subarray region from the underlying buffer
-        if (chunk.byteLength !== buf.byteLength) {
-          var copy = new Uint8Array(chunk.byteLength)
-          copy.set(new Uint8Array(buf, chunk.byteOffset, chunk.byteLength))
-          buf = copy.buffer
-        }
-
-        return buf
-      }
-
-      return chunk
-    })
-  }
-
-  function BlobBuilderConstructor (ary, options) {
-    options = options || {}
-
-    var bb = new BlobBuilder()
-    mapArrayBufferViews(ary).forEach(function (part) {
-      bb.append(part)
-    })
-
-    return options.type ? bb.getBlob(options.type) : bb.getBlob()
-  }
-
-  function BlobConstructor (ary, options) {
-    return new origBlob(mapArrayBufferViews(ary), options || {})
-  }
-
-  if (global.Blob) {
-    BlobBuilderConstructor.prototype = Blob.prototype
-    BlobConstructor.prototype = Blob.prototype
-  }
-
-
-
-  /********************************************************/
-  /*               String Encoder fallback                */
-  /********************************************************/
-  function stringEncode (string) {
-    var pos = 0
-    var len = string.length
-    var Arr = global.Uint8Array || Array // Use byte array when possible
-
-    var at = 0  // output position
-    var tlen = Math.max(32, len + (len >> 1) + 7)  // 1.5x size
-    var target = new Arr((tlen >> 3) << 3)  // ... but at 8 byte offset
-
-    while (pos < len) {
-      var value = string.charCodeAt(pos++)
-      if (value >= 0xd800 && value <= 0xdbff) {
-        // high surrogate
-        if (pos < len) {
-          var extra = string.charCodeAt(pos)
-          if ((extra & 0xfc00) === 0xdc00) {
-            ++pos
-            value = ((value & 0x3ff) << 10) + (extra & 0x3ff) + 0x10000
-          }
-        }
-        if (value >= 0xd800 && value <= 0xdbff) {
-          continue  // drop lone surrogate
-        }
-      }
-
-      // expand the buffer if we couldn't write 4 bytes
-      if (at + 4 > target.length) {
-        tlen += 8  // minimum extra
-        tlen *= (1.0 + (pos / string.length) * 2)  // take 2x the remaining
-        tlen = (tlen >> 3) << 3  // 8 byte offset
-
-        var update = new Uint8Array(tlen)
-        update.set(target)
-        target = update
-      }
-
-      if ((value & 0xffffff80) === 0) {  // 1-byte
-        target[at++] = value  // ASCII
-        continue
-      } else if ((value & 0xfffff800) === 0) {  // 2-byte
-        target[at++] = ((value >> 6) & 0x1f) | 0xc0
-      } else if ((value & 0xffff0000) === 0) {  // 3-byte
-        target[at++] = ((value >> 12) & 0x0f) | 0xe0
-        target[at++] = ((value >> 6) & 0x3f) | 0x80
-      } else if ((value & 0xffe00000) === 0) {  // 4-byte
-        target[at++] = ((value >> 18) & 0x07) | 0xf0
-        target[at++] = ((value >> 12) & 0x3f) | 0x80
-        target[at++] = ((value >> 6) & 0x3f) | 0x80
-      } else {
-        // FIXME: do we care
-        continue
-      }
-
-      target[at++] = (value & 0x3f) | 0x80
-    }
-
-    return target.slice(0, at)
-  }
-
-  /********************************************************/
-  /*               String Decoder fallback                */
-  /********************************************************/
-  function stringDecode (buf) {
-    var end = buf.length
-    var res = []
-
-    var i = 0
-    while (i < end) {
-      var firstByte = buf[i]
-      var codePoint = null
-      var bytesPerSequence = (firstByte > 0xEF) ? 4
-        : (firstByte > 0xDF) ? 3
-          : (firstByte > 0xBF) ? 2
-            : 1
-
-      if (i + bytesPerSequence <= end) {
-        var secondByte, thirdByte, fourthByte, tempCodePoint
-
-        switch (bytesPerSequence) {
-          case 1:
-            if (firstByte < 0x80) {
-              codePoint = firstByte
-            }
-            break
-          case 2:
-            secondByte = buf[i + 1]
-            if ((secondByte & 0xC0) === 0x80) {
-              tempCodePoint = (firstByte & 0x1F) << 0x6 | (secondByte & 0x3F)
-              if (tempCodePoint > 0x7F) {
-                codePoint = tempCodePoint
-              }
-            }
-            break
-          case 3:
-            secondByte = buf[i + 1]
-            thirdByte = buf[i + 2]
-            if ((secondByte & 0xC0) === 0x80 && (thirdByte & 0xC0) === 0x80) {
-              tempCodePoint = (firstByte & 0xF) << 0xC | (secondByte & 0x3F) << 0x6 | (thirdByte & 0x3F)
-              if (tempCodePoint > 0x7FF && (tempCodePoint < 0xD800 || tempCodePoint > 0xDFFF)) {
-                codePoint = tempCodePoint
-              }
-            }
-            break
-          case 4:
-            secondByte = buf[i + 1]
-            thirdByte = buf[i + 2]
-            fourthByte = buf[i + 3]
-            if ((secondByte & 0xC0) === 0x80 && (thirdByte & 0xC0) === 0x80 && (fourthByte & 0xC0) === 0x80) {
-              tempCodePoint = (firstByte & 0xF) << 0x12 | (secondByte & 0x3F) << 0xC | (thirdByte & 0x3F) << 0x6 | (fourthByte & 0x3F)
-              if (tempCodePoint > 0xFFFF && tempCodePoint < 0x110000) {
-                codePoint = tempCodePoint
-              }
-            }
-        }
-      }
-
-      if (codePoint === null) {
-        // we did not generate a valid codePoint so insert a
-        // replacement char (U+FFFD) and advance only 1 byte
-        codePoint = 0xFFFD
-        bytesPerSequence = 1
-      } else if (codePoint > 0xFFFF) {
-        // encode to utf16 (surrogate pair dance)
-        codePoint -= 0x10000
-        res.push(codePoint >>> 10 & 0x3FF | 0xD800)
-        codePoint = 0xDC00 | codePoint & 0x3FF
-      }
-
-      res.push(codePoint)
-      i += bytesPerSequence
-    }
-
-    var len = res.length
-    var str = ''
-    var i = 0
-
-    while (i < len) {
-      str += String.fromCharCode.apply(String, res.slice(i, i += 0x1000))
-    }
-
-    return str
-  }
-
-  // string -> buffer
-  var textEncode = typeof TextEncoder === 'function'
-    ? TextEncoder.prototype.encode.bind(new TextEncoder())
-    : stringEncode
-
-  // buffer -> string
-  var textDecode = typeof TextDecoder === 'function'
-    ? TextDecoder.prototype.decode.bind(new TextDecoder())
-    : stringDecode
-
-  function FakeBlobBuilder () {
-    function isDataView (obj) {
-      return obj && DataView.prototype.isPrototypeOf(obj)
-    }
-    function bufferClone (buf) {
-      var view = new Array(buf.byteLength)
-      var array = new Uint8Array(buf)
-      var i = view.length
-      while (i--) {
-        view[i] = array[i]
-      }
-      return view
-    }
-    function array2base64 (input) {
-      var byteToCharMap = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/='
-
-      var output = []
-
-      for (var i = 0; i < input.length; i += 3) {
-        var byte1 = input[i]
-        var haveByte2 = i + 1 < input.length
-        var byte2 = haveByte2 ? input[i + 1] : 0
-        var haveByte3 = i + 2 < input.length
-        var byte3 = haveByte3 ? input[i + 2] : 0
-
-        var outByte1 = byte1 >> 2
-        var outByte2 = ((byte1 & 0x03) << 4) | (byte2 >> 4)
-        var outByte3 = ((byte2 & 0x0F) << 2) | (byte3 >> 6)
-        var outByte4 = byte3 & 0x3F
-
-        if (!haveByte3) {
-          outByte4 = 64
-
-          if (!haveByte2) {
-            outByte3 = 64
-          }
-        }
-
-        output.push(
-          byteToCharMap[outByte1], byteToCharMap[outByte2],
-          byteToCharMap[outByte3], byteToCharMap[outByte4]
-        )
-      }
-
-      return output.join('')
-    }
-
-    var create = Object.create || function (a) {
-      function c () {}
-      c.prototype = a
-      return new c()
-    }
-
-    if (arrayBufferSupported) {
-      var viewClasses = [
-        '[object Int8Array]',
-        '[object Uint8Array]',
-        '[object Uint8ClampedArray]',
-        '[object Int16Array]',
-        '[object Uint16Array]',
-        '[object Int32Array]',
-        '[object Uint32Array]',
-        '[object Float32Array]',
-        '[object Float64Array]'
-      ]
-
-      var isArrayBufferView = ArrayBuffer.isView || function (obj) {
-        return obj && viewClasses.indexOf(Object.prototype.toString.call(obj)) > -1
-      }
-    }
-
-    function concatTypedarrays (chunks) {
-      var size = 0
-      var i = chunks.length, l
-      while (i--) { size += chunks[i].length }
-      var b = new Uint8Array(size)
-      var offset = 0
-      for (i = 0, l = chunks.length; i < l; i++) {
-        var chunk = chunks[i]
-        b.set(chunk, offset)
-        offset += chunk.byteLength || chunk.length
-      }
-
-      return b
-    }
-
-    /********************************************************/
-    /*                   Blob constructor                   */
-    /********************************************************/
-    function Blob (chunks, opts) {
-      chunks = chunks || []
-      opts = opts == null ? {} : opts
-      for (var i = 0, len = chunks.length; i < len; i++) {
-        var chunk = chunks[i]
-        if (chunk instanceof Blob) {
-          chunks[i] = chunk._buffer
-        } else if (typeof chunk === 'string') {
-          chunks[i] = textEncode(chunk)
-        } else if (arrayBufferSupported && (ArrayBuffer.prototype.isPrototypeOf(chunk) || isArrayBufferView(chunk))) {
-          chunks[i] = bufferClone(chunk)
-        } else if (arrayBufferSupported && isDataView(chunk)) {
-          chunks[i] = bufferClone(chunk.buffer)
-        } else {
-          chunks[i] = textEncode(String(chunk))
-        }
-      }
-
-      this._buffer = global.Uint8Array
-        ? concatTypedarrays(chunks)
-        : [].concat.apply([], chunks)
-      this.size = this._buffer.length
-
-      this.type = opts.type || ''
-      if (/[^\u0020-\u007E]/.test(this.type)) {
-        this.type = ''
-      } else {
-        this.type = this.type.toLowerCase()
-      }
-    }
-
-    Blob.prototype.arrayBuffer = function () {
-      return my$win().Promise.resolve(this._buffer)
-    }
-
-    Blob.prototype.text = function () {
-      return my$win().Promise.resolve(textDecode(this._buffer))
-    }
-
-    Blob.prototype.slice = function (start, end, type) {
-      var slice = this._buffer.slice(start || 0, end || this._buffer.length)
-      return new Blob([slice], {type: type})
-    }
-
-    Blob.prototype.toString = function () {
-      return '[object Blob]'
-    }
-
-    /********************************************************/
-    /*                   File constructor                   */
-    /********************************************************/
-    function File (chunks, name, opts) {
-      opts = opts || {}
-      var a = Blob.call(this, chunks, opts) || this
-      a.name = name.replace(/\//g, ':')
-      a.lastModifiedDate = opts.lastModified ? new Date(opts.lastModified) : new Date()
-      a.lastModified = +a.lastModifiedDate
-
-      return a
-    }
-
-    File.prototype = create(Blob.prototype)
-    File.prototype.constructor = File
-
-    if (Object.setPrototypeOf) {
-      Object.setPrototypeOf(File, Blob)
-    } else {
-      try { File.__proto__ = Blob } catch (e) {}
-    }
-
-    File.prototype.toString = function () {
-      return '[object File]'
-    }
-
-    /********************************************************/
-    /*                FileReader constructor                */
-    /********************************************************/
-    function FileReader () {
-    	if (!(this instanceof FileReader)) {
-        throw new TypeError("Failed to construct 'FileReader': Please use the 'new' operator, this DOM object constructor cannot be called as a function.")
-      }
-
-    	var delegate = document.createDocumentFragment()
-    	this.addEventListener = delegate.addEventListener
-    	this.dispatchEvent = function (evt) {
-    		var local = this['on' + evt.type]
-    		if (typeof local === 'function') local(evt)
-    		delegate.dispatchEvent(evt)
-    	}
-    	this.removeEventListener = delegate.removeEventListener
-    }
-
-    function _read (fr, blob, kind) {
-    	if (!(blob instanceof Blob)) {
-        throw new TypeError("Failed to execute '" + kind + "' on 'FileReader': parameter 1 is not of type 'Blob'.")
-      }
-
-    	fr.result = ''
-
-    	setTimeout(function () {
-    		this.readyState = FileReader.LOADING
-    		fr.dispatchEvent(new Event('load'))
-    		fr.dispatchEvent(new Event('loadend'))
-    	})
-    }
-
-    FileReader.EMPTY = 0
-    FileReader.LOADING = 1
-    FileReader.DONE = 2
-    FileReader.prototype.error = null
-    FileReader.prototype.onabort = null
-    FileReader.prototype.onerror = null
-    FileReader.prototype.onload = null
-    FileReader.prototype.onloadend = null
-    FileReader.prototype.onloadstart = null
-    FileReader.prototype.onprogress = null
-
-    FileReader.prototype.readAsDataURL = function (blob) {
-    	_read(this, blob, 'readAsDataURL')
-    	this.result = 'data:' + blob.type + ';base64,' + array2base64(blob._buffer)
-    }
-
-    FileReader.prototype.readAsText = function (blob) {
-    	_read(this, blob, 'readAsText')
-    	this.result = textDecode(blob._buffer)
-    }
-
-    FileReader.prototype.readAsArrayBuffer = function (blob) {
-      _read(this, blob, 'readAsText')
-       // return ArrayBuffer when possible
-      this.result = (blob._buffer.buffer || blob._buffer).slice()
-    }
-
-    FileReader.prototype.abort = function () {}
-
-    /********************************************************/
-    /*                         URL                          */
-    /********************************************************/
-    URL.createObjectURL = function (blob) {
-      return blob instanceof Blob
-        ? 'data:' + blob.type + ';base64,' + array2base64(blob._buffer)
-        : createObjectURL.call(URL, blob)
-    }
-
-    URL.revokeObjectURL = function (url) {
-      revokeObjectURL && revokeObjectURL.call(URL, url)
-    }
-
-    /********************************************************/
-    /*                         XHR                          */
-    /********************************************************/
-    var _send = global.XMLHttpRequest && global.XMLHttpRequest.prototype.send
-    if (_send) {
-      XMLHttpRequest.prototype.send = function (data) {
-        if (data instanceof Blob) {
-          this.setRequestHeader('Content-Type', data.type)
-          _send.call(this, textDecode(data._buffer))
-        } else {
-          _send.call(this, data)
-        }
-      }
-    }
-
-    global.FileReader = FileReader
-    global.File = File
-    global.Blob = Blob
-  }
-
-  function fixFileAndXHR () {
-    var isIE = !!global.ActiveXObject || (
-      '-ms-scroll-limit' in document.documentElement.style &&
-      '-ms-ime-align' in document.documentElement.style
-    )
-
-    // Monkey patched
-    // IE don't set Content-Type header on XHR whose body is a typed Blob
-    // https://developer.microsoft.com/en-us/microsoft-edge/platform/issues/6047383
-    var _send = global.XMLHttpRequest && global.XMLHttpRequest.prototype.send
-    if (isIE && _send) {
-      XMLHttpRequest.prototype.send = function (data) {
-        if (data instanceof Blob) {
-          this.setRequestHeader('Content-Type', data.type)
-          _send.call(this, data)
-        } else {
-          _send.call(this, data)
-        }
-      }
-    }
-
-    try {
-      new File([], '')
-    } catch (e) {
-      try {
-        var klass = new Function('class File extends Blob {' +
-          'constructor(chunks, name, opts) {' +
-            'opts = opts || {};' +
-            'super(chunks, opts || {});' +
-            'this.name = name.replace(/\//g, ":");' +
-            'this.lastModifiedDate = opts.lastModified ? new Date(opts.lastModified) : new Date();' +
-            'this.lastModified = +this.lastModifiedDate;' +
-          '}};' +
-          'return new File([], ""), File'
-        )()
-        global.File = klass
-      } catch (e) {
-        var klass = function (b, d, c) {
-          var blob = new Blob(b, c)
-          var t = c && void 0 !== c.lastModified ? new Date(c.lastModified) : new Date()
-
-          blob.name = d.replace(/\//g, ':')
-          blob.lastModifiedDate = t
-          blob.lastModified = +t
-          blob.toString = function () {
-            return '[object File]'
-          }
-
-          if (strTag) {
-            blob[strTag] = 'File'
-          }
-
-          return blob
-        }
-        global.File = klass
-      }
-    }
-  }
-
-  if (blobSupported) {
-    fixFileAndXHR()
-    global.Blob = blobSupportsArrayBufferView ? global.Blob : BlobConstructor
-  } else if (blobBuilderSupported) {
-    fixFileAndXHR()
-    global.Blob = BlobBuilderConstructor
-  } else {
-    FakeBlobBuilder()
-  }
-
-  if (strTag) {
-    File.prototype[strTag] = 'File'
-    Blob.prototype[strTag] = 'Blob'
-    FileReader.prototype[strTag] = 'FileReader'
-  }
-
-  var blob = global.Blob.prototype
-  var stream
-
-  function promisify(obj) {
-    return new (my$win().Promise)(function(resolve, reject) {
-      obj.onload =
-      obj.onerror = function(evt) {
-        obj.onload =
-        obj.onerror = null
-
-        evt.type === 'load'
-          ? resolve(obj.result || obj)
-          : reject(new Error('Failed to read the blob/file'))
-      }
-    })
-  }
-
-
-  try {
-    new ReadableStream({ type: 'bytes' })
-    stream = function stream() {
-      var position = 0
-      var blob = this
-
-      return new ReadableStream({
-        type: 'bytes',
-        autoAllocateChunkSize: 524288,
-
-        pull: function (controller) {
-          var v = controller.byobRequest.view
-          var chunk = blob.slice(position, position + v.byteLength)
-          return chunk.arrayBuffer()
-          .then(function (buffer) {
-            var uint8array = new Uint8Array(buffer)
-            var bytesRead = uint8array.byteLength
-
-            position += bytesRead
-            v.set(uint8array)
-              controller.byobRequest.respond(bytesRead)
-
-            if(position >= blob.size)
-              controller.close()
-          })
-        }
-      })
-    }
-  } catch (e) {
-    try {
-      new ReadableStream({})
-      stream = function stream(blob){
-        var position = 0
-        var blob = this
-
-        return new ReadableStream({
-          pull: function (controller) {
-            var chunk = blob.slice(position, position + 524288)
-
-            return chunk.arrayBuffer().then(function (buffer) {
-              position += buffer.byteLength
-              var uint8array = new Uint8Array(buffer)
-              controller.enqueue(uint8array)
-
-              if (position == blob.size)
-                controller.close()
-            })
-          }
-        })
-      }
-    } catch (e) {
-      try {
-        new Response('').body.getReader().read()
-        stream = function stream() {
-          return (new Response(this)).body
-        }
-      } catch (e) {
-        stream = function stream() {
-          throw new Error('Include https://github.com/MattiasBuelens/web-streams-polyfill')
-        }
-      }
-    }
-  }
-
-
-  if (!blob.arrayBuffer) {
-    blob.arrayBuffer = function arrayBuffer() {
-      var fr = new FileReader()
-      fr.readAsArrayBuffer(this)
-      return promisify(fr)
-    }
-  }
-
-  if (!blob.text) {
-    blob.text = function text() {
-      var fr = new FileReader()
-      fr.readAsText(this)
-      return promisify(fr)
-    }
-  }
-
-  if (!blob.stream) {
-    blob.stream = stream
-  }
-})()
+// Blob, File, FileReader, FormData, URLSearchParams, TextEncoder and
+// TextDecoder used to be here; they are in startwindow.js now,
+// so that each window has its own, and a page can change them.
 
 // NextSection
 // Ok this is my function, but it blends with the message port functions below.
@@ -4193,782 +3086,13 @@ this.port2.otherPort = this.port1;
 return MessageChannel;
 }());
 
-// NextSection
-/**!
- * url-search-params-polyfill
- *
- * @author Jerry Bendy (https://github.com/jerrybendy)
- * @licence MIT
- */
-
-(function(self) {
-    'use strict';
-
-    var nativeURLSearchParams = (function() {
-            // #41 Fix issue in RN
-            try {
-                if (self.URLSearchParams && (new self.URLSearchParams('foo=bar')).get('foo') === 'bar') {
-                    return self.URLSearchParams;
-                }
-            } catch (e) {}
-            return null;
-        })(),
-        isSupportObjectConstructor = nativeURLSearchParams && (new nativeURLSearchParams({a: 1})).toString() === 'a=1',
-        // There is a bug in safari 10.1 (and earlier) that incorrectly decodes `%2B` as an empty space and not a plus.
-        decodesPlusesCorrectly = nativeURLSearchParams && (new nativeURLSearchParams('s=%2B').get('s') === '+'),
-        __URLSearchParams__ = "__URLSearchParams__",
-        // Fix bug in Edge which cannot encode ' &' correctly
-        encodesAmpersandsCorrectly = nativeURLSearchParams ? (function() {
-            var ampersandTest = new nativeURLSearchParams();
-            ampersandTest.append('s', ' &');
-            return ampersandTest.toString() === 's=+%26';
-        })() : true,
-        prototype = URLSearchParamsPolyfill.prototype,
-        iterable = !!(self.Symbol && self.Symbol.iterator);
-
-    if (nativeURLSearchParams && isSupportObjectConstructor && decodesPlusesCorrectly && encodesAmpersandsCorrectly) {
-        return;
-    }
-
-
-    /**
-     * Make a URLSearchParams instance
-     *
-     * @param {object|string|URLSearchParams} search
-     * @constructor
-     */
-    function URLSearchParamsPolyfill(search) {
-        search = search || "";
-
-        // support construct object with another URLSearchParams instance
-        if (search instanceof URLSearchParams || search instanceof URLSearchParamsPolyfill) {
-            search = search.toString();
-        }
-        this [__URLSearchParams__] = parseToDict(search);
-    }
-
-
-    /**
-     * Appends a specified key/value pair as a new search parameter.
-     *
-     * @param {string} name
-     * @param {string} value
-     */
-    prototype.append = function(name, value) {
-        appendTo(this [__URLSearchParams__], name, value);
-    };
-
-    /**
-     * Deletes the given search parameter, and its associated value,
-     * from the list of all search parameters.
-     *
-     * @param {string} name
-     */
-    prototype['delete'] = function(name) {
-        delete this [__URLSearchParams__] [name];
-    };
-
-    /**
-     * Returns the first value associated to the given search parameter.
-     *
-     * @param {string} name
-     * @returns {string|null}
-     */
-    prototype.get = function(name) {
-        var dict = this [__URLSearchParams__];
-        return this.has(name) ? dict[name][0] : null;
-    };
-
-    /**
-     * Returns all the values association with a given search parameter.
-     *
-     * @param {string} name
-     * @returns {Array}
-     */
-    prototype.getAll = function(name) {
-        var dict = this [__URLSearchParams__];
-        return this.has(name) ? dict [name].slice(0) : [];
-    };
-
-    /**
-     * Returns a Boolean indicating if such a search parameter exists.
-     *
-     * @param {string} name
-     * @returns {boolean}
-     */
-    prototype.has = function(name) {
-        return hasOwnProperty(this [__URLSearchParams__], name);
-    };
-
-    /**
-     * Sets the value associated to a given search parameter to
-     * the given value. If there were several values, delete the
-     * others.
-     *
-     * @param {string} name
-     * @param {string} value
-     */
-    prototype.set = function set(name, value) {
-        this [__URLSearchParams__][name] = ['' + value];
-    };
-
-    /**
-     * Returns a string containg a query string suitable for use in a URL.
-     *
-     * @returns {string}
-     */
-    prototype.toString = function() {
-        var dict = this[__URLSearchParams__], query = [], i, key, name, value;
-        for (key in dict) {
-            name = encode(key);
-            for (i = 0, value = dict[key]; i < value.length; i++) {
-                query.push(name + '=' + encode(value[i]));
-            }
-        }
-        return query.join('&');
-    };
-
-    // There is a bug in Safari 10.1 and `Proxy`ing it is not enough.
-    var forSureUsePolyfill = !decodesPlusesCorrectly;
-    var useProxy = (!forSureUsePolyfill && nativeURLSearchParams && !isSupportObjectConstructor && self.Proxy);
-    var propValue; 
-    if (useProxy) {
-        // Safari 10.0 doesn't support Proxy, so it won't extend URLSearchParams on safari 10.0
-        propValue = new Proxy(nativeURLSearchParams, {
-            construct: function (target, args) {
-                return new target((new URLSearchParamsPolyfill(args[0]).toString()));
-            }
-        })
-        // Chrome <=60 .toString() on a function proxy got error "Function.prototype.toString is not generic"
-        propValue.toString = Function.prototype.toString.bind(URLSearchParamsPolyfill);
-    } else {
-        propValue = URLSearchParamsPolyfill;
-    }
-    /*
-     * Apply polifill to global object and append other prototype into it
-     */
-    Object.defineProperty(self, 'URLSearchParams', {
-        value: propValue
-    });
-
-    var USPProto = self.URLSearchParams.prototype;
-
-    USPProto.polyfill = true;
-
-    /**
-     *
-     * @param {function} callback
-     * @param {object} thisArg
-     */
-    USPProto.forEach = USPProto.forEach || function(callback, thisArg) {
-        var dict = parseToDict(this.toString());
-        Object.getOwnPropertyNames(dict).forEach(function(name) {
-            dict[name].forEach(function(value) {
-                callback.call(thisArg, value, name, this);
-            }, this);
-        }, this);
-    };
-
-    /**
-     * Sort all name-value pairs
-     */
-    USPProto.sort = USPProto.sort || function() {
-        var dict = parseToDict(this.toString()), keys = [], k, i, j;
-        for (k in dict) {
-            keys.push(k);
-        }
-        keys.sort();
-
-        for (i = 0; i < keys.length; i++) {
-            this['delete'](keys[i]);
-        }
-        for (i = 0; i < keys.length; i++) {
-            var key = keys[i], values = dict[key];
-            for (j = 0; j < values.length; j++) {
-                this.append(key, values[j]);
-            }
-        }
-    };
-
-    /**
-     * Returns an iterator allowing to go through all keys of
-     * the key/value pairs contained in this object.
-     *
-     * @returns {function}
-     */
-    USPProto.keys = USPProto.keys || function() {
-        var items = [];
-        this.forEach(function(item, name) {
-            items.push(name);
-        });
-        return makeIterator(items);
-    };
-
-    /**
-     * Returns an iterator allowing to go through all values of
-     * the key/value pairs contained in this object.
-     *
-     * @returns {function}
-     */
-    USPProto.values = USPProto.values || function() {
-        var items = [];
-        this.forEach(function(item) {
-            items.push(item);
-        });
-        return makeIterator(items);
-    };
-
-    /**
-     * Returns an iterator allowing to go through all key/value
-     * pairs contained in this object.
-     *
-     * @returns {function}
-     */
-    USPProto.entries = USPProto.entries || function() {
-        var items = [];
-        this.forEach(function(item, name) {
-            items.push([name, item]);
-        });
-        return makeIterator(items);
-    };
-
-
-    if (iterable) {
-        USPProto[self.Symbol.iterator] = USPProto[self.Symbol.iterator] || USPProto.entries;
-    }
-
-
-    function encode(str) {
-        var replace = {
-            '!': '%21',
-            "'": '%27',
-            '(': '%28',
-            ')': '%29',
-            '~': '%7E',
-            '%20': '+',
-            '%00': '\x00'
-        };
-        return encodeURIComponent(str).replace(/[!'\(\)~]|%20|%00/g, function(match) {
-            return replace[match];
-        });
-    }
-
-    function decode(str) {
-        return str
-            .replace(/[ +]/g, '%20')
-            .replace(/(%[a-f0-9]{2})+/ig, function(match) {
-                return decodeURIComponent(match);
-            });
-    }
-
-    function makeIterator(arr) {
-        var iterator = {
-            next: function() {
-                var value = arr.shift();
-                return {done: value === undefined, value: value};
-            }
-        };
-
-        if (iterable) {
-            iterator[self.Symbol.iterator] = function() {
-                return iterator;
-            };
-        }
-
-        return iterator;
-    }
-
-    function parseToDict(search) {
-        var dict = {};
-
-        if (typeof search === "object") {
-            // if `search` is an array, treat it as a sequence
-            if (isArray(search)) {
-                for (var i = 0; i < search.length; i++) {
-                    var item = search[i];
-                    if (isArray(item) && item.length === 2) {
-                        appendTo(dict, item[0], item[1]);
-                    } else {
-                        throw new TypeError("Failed to construct 'URLSearchParams': Sequence initializer must only contain pair elements");
-                    }
-                }
-
-            } else {
-                for (var key in search) {
-                    if (search.hasOwnProperty(key)) {
-                        appendTo(dict, key, search[key]);
-                    }
-                }
-            }
-
-        } else {
-            // remove first '?'
-            if (search.indexOf("?") === 0) {
-                search = search.slice(1);
-            }
-
-            var pairs = search.split("&");
-            for (var j = 0; j < pairs.length; j++) {
-                var value = pairs [j],
-                    index = value.indexOf('=');
-
-                if (-1 < index) {
-                    appendTo(dict, decode(value.slice(0, index)), decode(value.slice(index + 1)));
-
-                } else {
-                    if (value) {
-                        appendTo(dict, decode(value), '');
-                    }
-                }
-            }
-        }
-
-        return dict;
-    }
-
-    function appendTo(dict, name, value) {
-        var val = typeof value === 'string' ? value : (
-            value !== null && value !== undefined && typeof value.toString === 'function' ? value.toString() : JSON.stringify(value)
-        );
-
-        // #47 Prevent using `hasOwnProperty` as a property name
-        if (hasOwnProperty(dict, name)) {
-            dict[name].push(val);
-        } else {
-            dict[name] = [val];
-        }
-    }
-
-    function isArray(val) {
-        return !!val && '[object Array]' === Object.prototype.toString.call(val);
-    }
-
-    function hasOwnProperty(obj, prop) {
-        return Object.prototype.hasOwnProperty.call(obj, prop);
-    }
-
-})(typeof global !== 'undefined' ? global : (typeof window !== 'undefined' ? window : this));
-
-// NextSection
-// https://raw.githubusercontent.com/jimmywarting/FormData/master/FormData.js
-// jimmy@warting.se
-
-/* formdata-polyfill. MIT License. Jimmy Wärting <https://jimmy.warting.se/opensource> */
-
-/* global FormData self Blob File */
-/* eslint-disable no-inner-declarations */
-
-if (typeof Blob !== 'undefined' && (typeof FormData === 'undefined' || !FormData.prototype.keys)) {
-  const global = typeof globalThis === 'object'
-    ? globalThis
-    : typeof window === 'object'
-      ? window
-      : typeof self === 'object' ? self : this
-
-  // keep a reference to native implementation
-  const _FormData = global.FormData
-
-  // To be monkey patched
-  const _sendBeacon = global.navigator && global.navigator.sendBeacon
-  // Might be a worker thread...
-  const _match = global.Element && global.Element.prototype
-
-  // Unable to patch Request/Response constructor correctly #109
-  // only way is to use ES6 class extend
-  // https://github.com/babel/babel/issues/1966
-
-  const stringTag = global.Symbol && Symbol.toStringTag
-
-  // Add missing stringTags to blob and files
-  if (stringTag) {
-    if (!Blob.prototype[stringTag]) {
-      Blob.prototype[stringTag] = 'Blob'
-    }
-
-    if ('File' in global && !File.prototype[stringTag]) {
-      File.prototype[stringTag] = 'File'
-    }
-  }
-
-  // Fix so you can construct your own File
-  try {
-    new File([], '') // eslint-disable-line
-  } catch (a) {
-    global.File = function File (b, d, c) {
-      const blob = new Blob(b, c || {})
-      const t = c && void 0 !== c.lastModified ? new Date(c.lastModified) : new Date()
-
-      Object.defineProperties(blob, {
-        name: {
-          value: d
-        },
-        lastModified: {
-          value: +t
-        },
-        toString: {
-          value () {
-            return '[object File]'
-          }
-        }
-      })
-
-      if (stringTag) {
-        Object.defineProperty(blob, stringTag, {
-          value: 'File'
-        })
-      }
-
-      return blob
-    }
-  }
-
-  function ensureArgs (args, expected) {
-    if (args.length < expected) {
-      throw new TypeError(`${expected} argument required, but only ${args.length} present.`)
-    }
-  }
-
-  /**
-   * @param {string} name
-   * @param {string | undefined} filename
-   * @returns {[string, File|string]}
-   */
-  function normalizeArgs (name, value, filename) {
-    if (value instanceof Blob) {
-      filename = filename !== undefined
-      ? String(filename + '')
-      : typeof value.name === 'string'
-      ? value.name
-      : 'blob'
-
-      if (value.name !== filename || Object.prototype.toString.call(value) === '[object Blob]') {
-        value = new File([value], filename)
-      }
-      return [String(name), value]
-    }
-    return [String(name), String(value)]
-  }
-
-  // normalize line feeds for textarea
-  // https://html.spec.whatwg.org/multipage/form-elements.html#textarea-line-break-normalisation-transformation
-  function normalizeLinefeeds (value) {
-    return value.replace(/\r?\n|\r/g, '\r\n')
-  }
-
-  /**
-   * @template T
-   * @param {ArrayLike<T>} arr
-   * @param {{ (elm: T): void; }} cb
-   */
-  function each (arr, cb) {
-    for (let i = 0; i < arr.length; i++) {
-      cb(arr[i])
-    }
-  }
-
-  const escape = str => str.replace(/\n/g, '%0A').replace(/\r/g, '%0D').replace(/"/g, '%22')
-
-  /**
-   * @implements {Iterable}
-   */
-  class FormDataPolyfill {
-    /**
-     * FormData class
-     *
-     * @param {HTMLFormElement=} form
-     */
-    constructor (form) {
-      /** @type {[string, string|File][]} */
-      this._data = []
-
-      const self = this
-      form && each(form.elements, (/** @type {HTMLInputElement} */ elm) => {
-        if (
-          !elm.name ||
-          elm.disabled ||
-          elm.type === 'submit' ||
-          elm.type === 'button' ||
-          elm.matches('form fieldset[disabled] *')
-        ) return
-
-        if (elm.type === 'file') {
-          const files = elm.files && elm.files.length
-            ? elm.files
-            : [new File([], '', { type: 'application/octet-stream' })] // #78
-
-          each(files, file => {
-            self.append(elm.name, file)
-          })
-        } else if (elm.type === 'select-multiple' || elm.type === 'select-one') {
-          each(elm.options, opt => {
-            !opt.disabled && opt.selected && self.append(elm.name, opt.value)
-          })
-        } else if (elm.type === 'checkbox' || elm.type === 'radio') {
-          if (elm.checked) self.append(elm.name, elm.value)
-        } else {
-          const value = elm.type === 'textarea' ? normalizeLinefeeds(elm.value) : elm.value
-          self.append(elm.name, value)
-        }
-      })
-    }
-
-    /**
-     * Append a field
-     *
-     * @param   {string}           name      field name
-     * @param   {string|Blob|File} value     string / blob / file
-     * @param   {string=}          filename  filename to use with blob
-     * @return  {undefined}
-     */
-    append (name, value, filename) {
-      ensureArgs(arguments, 2)
-      this._data.push(normalizeArgs(name, value, filename))
-    }
-
-    /**
-     * Delete all fields values given name
-     *
-     * @param   {string}  name  Field name
-     * @return  {undefined}
-     */
-    delete (name) {
-      ensureArgs(arguments, 1)
-      const result = []
-      name = String(name)
-
-      each(this._data, entry => {
-        entry[0] !== name && result.push(entry)
-      })
-
-      this._data = result
-    }
-
-    /**
-     * Iterate over all fields as [name, value]
-     *
-     * @return {Iterator}
-     */
-    * entries () {
-      for (var i = 0; i < this._data.length; i++) {
-        yield this._data[i]
-      }
-    }
-
-    /**
-     * Iterate over all fields
-     *
-     * @param   {Function}  callback  Executed for each item with parameters (value, name, thisArg)
-     * @param   {Object=}   thisArg   `this` context for callback function
-     */
-    forEach (callback, thisArg) {
-      ensureArgs(arguments, 1)
-      for (const [name, value] of this) {
-        callback.call(thisArg, value, name, this)
-      }
-    }
-
-    /**
-     * Return first field value given name
-     * or null if non existent
-     *
-     * @param   {string}  name      Field name
-     * @return  {string|File|null}  value Fields value
-     */
-    get (name) {
-      ensureArgs(arguments, 1)
-      const entries = this._data
-      name = String(name)
-      for (let i = 0; i < entries.length; i++) {
-        if (entries[i][0] === name) {
-          return entries[i][1]
-        }
-      }
-      return null
-    }
-
-    /**
-     * Return all fields values given name
-     *
-     * @param   {string}  name  Fields name
-     * @return  {Array}         [{String|File}]
-     */
-    getAll (name) {
-      ensureArgs(arguments, 1)
-      const result = []
-      name = String(name)
-      each(this._data, data => {
-        data[0] === name && result.push(data[1])
-      })
-
-      return result
-    }
-
-    /**
-     * Check for field name existence
-     *
-     * @param   {string}   name  Field name
-     * @return  {boolean}
-     */
-    has (name) {
-      ensureArgs(arguments, 1)
-      name = String(name)
-      for (let i = 0; i < this._data.length; i++) {
-        if (this._data[i][0] === name) {
-          return true
-        }
-      }
-      return false
-    }
-
-    /**
-     * Iterate over all fields name
-     *
-     * @return {Iterator}
-     */
-    * keys () {
-      for (const [name] of this) {
-        yield name
-      }
-    }
-
-    /**
-     * Overwrite all values given name
-     *
-     * @param   {string}    name      Filed name
-     * @param   {string}    value     Field value
-     * @param   {string=}   filename  Filename (optional)
-     */
-    set (name, value, filename) {
-      ensureArgs(arguments, 2)
-      name = String(name)
-      /** @type {[string, string|File][]} */
-      const result = []
-      const args = normalizeArgs(name, value, filename)
-      let replace = true
-
-      // - replace the first occurrence with same name
-      // - discards the remaining with same name
-      // - while keeping the same order items where added
-      each(this._data, data => {
-        data[0] === name
-          ? replace && (replace = !result.push(args))
-          : result.push(data)
-      })
-
-      replace && result.push(args)
-
-      this._data = result
-    }
-
-    /**
-     * Iterate over all fields
-     *
-     * @return {Iterator}
-     */
-    * values () {
-      for (const [, value] of this) {
-        yield value
-      }
-    }
-
-    /**
-     * Return a native (perhaps degraded) FormData with only a `append` method
-     * Can throw if it's not supported
-     *
-     * @return {FormData}
-     */
-    ['_asNative'] () {
-      const fd = new _FormData()
-
-      for (const [name, value] of this) {
-        fd.append(name, value)
-      }
-
-      return fd
-    }
-
-    /**
-     * [_blob description]
-     *
-     * @return {Blob} [description]
-     */
-    ['_blob'] () {
-        const boundary = '----formdata-polyfill-' + Math.random(),
-          chunks = [],
-          p = `--${boundary}\r\nContent-Disposition: form-data; name="`
-        this.forEach((value, name) => typeof value == 'string'
-          ? chunks.push(p + escape(normalizeLinefeeds(name)) + `"\r\n\r\n${normalizeLinefeeds(value)}\r\n`)
-          : chunks.push(p + escape(normalizeLinefeeds(name)) + `"; filename="${escape(value.name)}"\r\nContent-Type: ${value.type||"application/octet-stream"}\r\n\r\n`, value, `\r\n`))
-        chunks.push(`--${boundary}--`)
-        return new Blob(chunks, {
-          type: "multipart/form-data; boundary=" + boundary
-        })
-    }
-
-    /**
-     * The class itself is iterable
-     * alias for formdata.entries()
-     *
-     * @return {Iterator}
-     */
-    [Symbol.iterator] () {
-      return this.entries()
-    }
-
-    /**
-     * Create the default string description.
-     *
-     * @return  {string} [object FormData]
-     */
-    toString () {
-      return '[object FormData]'
-    }
-  }
-
-  if (_match && !_match.matches) {
-    _match.matches =
-      _match.matchesSelector ||
-      _match.mozMatchesSelector ||
-      _match.msMatchesSelector ||
-      _match.oMatchesSelector ||
-      _match.webkitMatchesSelector ||
-      function (s) {
-        var matches = (this.document || this.ownerDocument).querySelectorAll(s)
-        var i = matches.length
-        while (--i >= 0 && matches.item(i) !== this) {}
-        return i > -1
-      }
-  }
-
-  if (stringTag) {
-    /**
-     * Create the default string description.
-     * It is accessed internally by the Object.prototype.toString().
-     */
-    FormDataPolyfill.prototype[stringTag] = 'FormData'
-  }
-
-  // Patch navigator.sendBeacon to use native FormData
-  if (_sendBeacon) {
-    global.navigator.sendBeacon = function (url, data) {
-      if (data instanceof FormDataPolyfill) {
-        data = data['_asNative']()
-      }
-      return _sendBeacon.call(this, url, data)
-    }
-  }
-
-  global['FormData'] = FormDataPolyfill
-}
-
 // end third party code.
 
 // have these functions say "native code" when stringified
 for(let k of [
 getElementsByTagName, getElementsByClassName, getElementsByName, getElementById,
 dispatchEvent, addEventListener, removeEventListener,
-NodeFilter,createNodeIterator,createTreeWalker,
-URL, TextEncoder, TextDecoder])
+NodeFilter,createNodeIterator,createTreeWalker])
     Object.defineProperty(k, "toString",{value:wrapString});
 
 // objects and particularly classes have to be frozen,
@@ -4976,9 +3100,7 @@ URL, TextEncoder, TextDecoder])
 for(let k of [
 // We need Object.prototype to remain writable, for the deminimizer
 Function, Date, Math,
-Promise, Array, Uint8Array, Error, String, URL, URLSearchParams,
-Intl_dt, Intl_num,
-Blob, FormData,
+Promise, Array, Uint8Array, Error, String,
 UnsupportedError]) {
     Object.freeze(k);
     Object.freeze(k.prototype);

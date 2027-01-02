@@ -1,0 +1,40 @@
+<head></head><body>
+<p id=show>start</p>
+<script>var msg = "ok", ran = "";</script>
+<script nomodule>ran += "a";</script>
+<script nomodule src="data:text/javascript,ran%20%2B%3D%20%22b%22%3B"></script>
+<script type=module>
+ran += "m";
+// a module is strict, so this throws if matchMedia is locked
+try {
+const old = window.matchMedia.bind(window);
+window.matchMedia = function(q) { const r = old(q); r.wrapped = true; return r; };
+if(!window.matchMedia("screen").wrapped) msg += "|matchMedia not replaced";
+} catch(e) { msg += "|matchMedia " + e; }
+</script>
+<script>
+try {
+s = document.getElementsByTagName("script");
+if(s[1].noModule !== true || s[0].noModule !== false) msg += "|noModule property";
+t = document.createElement("script");
+t.noModule = true;
+if(!t.hasAttribute("nomodule")) msg += "|noModule does not set the attribute";
+t.textContent = "ran += 'c';";
+document.body.appendChild(t);
+t = document.createElement("script");
+t.noModule = true;
+t.noModule = false;
+if(t.hasAttribute("nomodule")) msg += "|noModule does not clear the attribute";
+t.textContent = "ran += 'd';";
+document.body.appendChild(t);
+} catch(e) { msg += "|blowup " + e; }
+var tries = 0;
+function check() {
+if(ran.indexOf("m") < 0 && ++tries < 40) { setTimeout(check, 50); return; }
+// only d and the module should run; their order is not tested here
+if(ran.split("").sort().join("") != "dm") msg += "|ran " + ran;
+show.textContent = msg;
+}
+check();
+</script>
+</body>

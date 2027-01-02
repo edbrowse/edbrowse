@@ -896,6 +896,13 @@ void loadScriptData(Tag *t)
 
 	if (intFlag) goto fail;
 
+// We support modules, so a nomodule script is not fetched and does not run.
+	if(is_js && (stringInListCI(t->attributes, "nomodule") >= 0 ||
+	(t->jslink && get_property_bool_t(t, "noModule")))) {
+		debugPrint(3, "script tag %d nomodule not executed", t->seqno);
+		goto fail;
+	}
+
 	if(!is_js) {
 // docs do not say type or rel are spilldown, but things are easier if they are.
 // See cssGather in shared.js. So I check for them as html tag attributes,

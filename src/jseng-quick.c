@@ -7,11 +7,17 @@ This is the quickjs-ng version.
 
 #include "eb.h"
 
+#if defined(__APPLE__)
+#include <malloc/malloc.h>
+#else
 #include <malloc.h>
+#endif
 #include <stddef.h>
 #include <sys/utsname.h>
 
 #include "quickjs.h"
+#include <openssl/rand.h>
+#include <zlib.h>
 
 static JSRuntime *jsrt;
 
@@ -970,6 +976,113 @@ static char *run_script(JSContext *cx, const char *s)
     return result;
 }
 
+/*********************************************************************
+Modules. A script of type module can import other modules, by name.
+quickjs asks us to turn that name into a url, and then to fetch it.
+The module's name, as quickjs knows it, is its url, and that is the base for
+whatever it imports in turn.
+Finding the url is done in javascript, eb$resolveModule() in startwindow.js,
+because that includes the import map, if the page has one.
+*********************************************************************/
+
+static char *eb_module_normalize(JSContext *cx, const char *base,
+const char *name, void *opaque)
+{
+	char *r = 0, *js;
+	JSValue g = JS_GetGlobalObject(cx);
+	JSValue f = JS_GetPropertyStr(cx, g, "eb$resolveModule");
+	(void) opaque;
+	if(JS_IsFunction(cx, f)) {
+		JSValue l[2], v;
+		l[0] = JS_NewString(cx, base);
+		l[1] = JS_NewString(cx, name);
+		v = JS_Call(cx, f, g, 2, l);
+		JS_Release(l[0]);
+		JS_Release(l[1]);
+		if(JS_IsString(v)) {
+			const char *z = JS_ToCString(cx, v);
+			if(z) r = cloneString(z);
+			JS_ReleaseString(z);
+		} else if(JS_IsException(v)) {
+// don't leave the exception pending, the fallback below will do
+			JS_Release(JS_GetException(cx));
+		}
+		JS_Release(v);
+	}
+	JS_Release(f);
+	JS_Release(g);
+	if(!r) r = resolveURL(base, name);
+	debugPrint(4, "module %s from %s is %s", name, base, r);
+	js = js_strdup(cx, r);
+	nzFree(r);
+	return js;
+}
+
+// import.meta.url is the url of the module
+static void set_module_url(JSContext *cx, JSValueConst fv, const char *url)
+{
+	JSModuleDef *m = JS_VALUE_GET_PTR(fv);
+	JSValue meta = JS_GetImportMeta(cx, m);
+	if(JS_IsObject(meta))
+		JS_DefinePropertyValueStr(cx, meta, "url", JS_NewString(cx, url),
+		JS_PROP_C_W_E);
+	JS_Release(meta);
+}
+
+static JSModuleDef *eb_module_loader(JSContext *cx, const char *name, void *opaque)
+{
+	char *buf = 0, *u8;
+	int len = 0;
+	JSValue fv;
+	JSModuleDef *m;
+	(void) opaque;
+	debugPrint(3, "module source %s", name);
+	if(isDataURI(name)) {
+		char *mediatype = 0;
+		if(!parseDataURI(name, &mediatype, &buf, &len)) buf = 0;
+		nzFree(mediatype);
+	} else if(isURL(name)) {
+		struct i_get g;
+		const char *prot = getProtURL(name);
+		if(prot && (!strcmp(prot, "http") || !strcmp(prot, "https"))) {
+			if (!curlActive) {
+				eb_curl_global_init();
+				cookiesFromJar();
+				setupEdbrowseCache();
+			}
+			memset(&g, 0, sizeof(g));
+			g.thisfile = cf->fileName;
+			g.uriEncoded = true;
+			g.url = name;
+			if(httpConnect(&g) && g.code == 200)
+				buf = g.buffer, len = g.length;
+			else
+				nzFree(g.buffer);
+			nzFree(g.cfn);
+			nzFree(g.referrer);
+		}
+	} else {
+		char *h = cloneString(name);
+		unpercentString(h);
+		if(!fileIntoMemory(h, &buf, &len, 0)) buf = 0;
+		nzFree(h);
+	}
+	if(!buf) {
+		JS_ThrowReferenceError(cx, "could not load module '%s'", name);
+		return NULL;
+	}
+	u8 = force_utf8(buf, len);
+	if(u8) nzFree(buf), buf = u8;
+	fv = JS_Eval(cx, buf, strlen(buf), name,
+	JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+	nzFree(buf);
+	if(JS_IsException(fv)) return NULL;
+	set_module_url(cx, fv, name);
+	m = JS_VALUE_GET_PTR(fv);
+	JS_Release(fv);
+	return m;
+}
+
 // execute script.text code; more efficient than the above.
 void jsRunData(const Tag *t, const char *filename, int lineno, bool is_module)
 {
@@ -1002,7 +1115,29 @@ void jsRunData(const Tag *t, const char *filename, int lineno, bool is_module)
         char *result = run_script(cx, s);
         nzFree(result);
     } else {
-        JSValue r = JS_Eval(cx, s, strlen(s),
+        JSValue r;
+        if (is_module) {
+// The name of a module is its url, so that its imports can be found.
+            const Frame *f = t->f0;
+            const char *base = f->hbase ? f->hbase : f->fileName;
+            char *url = (t->href && *t->href) ? resolveURL(base, t->href) :
+            cloneString(base ? base : "internal");
+            r = JS_Eval(cx, s, strlen(s), url,
+            JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+            if (!JS_IsException(r)) {
+                set_module_url(cx, r, url);
+                r = JS_EvalFunction(cx, r);
+// A module returns a promise. If the module threw an error then the promise
+// is rejected, and nobody is listening, so we report the error here.
+                if (JS_PromiseState(cx, r) == JS_PROMISE_REJECTED) {
+                    JSValue reason = JS_PromiseResult(cx, r);
+                    JS_Release(r);
+                    r = JS_Throw(cx, reason);
+                }
+            }
+            nzFree(url);
+        } else
+        r = JS_Eval(cx, s, strlen(s),
         (jsSourceFile ? jsSourceFile : "internal"), js_eval_flag);
         if (intFlag) i_puts(MSG_Interrupted);
         if(JS_IsException(r))
@@ -1066,8 +1201,24 @@ static JSValue create_event(JSContext *cx, JSValueConst parent, const char *evna
 	const char *evname1 = evname;
 	if (evname[0] == 'o' && evname[1] == 'n')
 		evname1 += 2;
-	e = instantiate(cx, parent, 0, "Event");
+// A click is a pointer event, even when no pointer made it.
+	if (stringEqual(evname1, "click"))
+		e = instantiate(cx, parent, 0, "PointerEvent");
+	else if (stringEqual(evname1, "dblclick"))
+		e = instantiate(cx, parent, 0, "MouseEvent");
+	else
+		e = instantiate(cx, parent, 0, "Event");
 	set_property_string(cx, e, "type", evname1);
+// This event comes from edbrowse, not from a script.
+	set_property_bool(cx, e, "isTrusted", true);
+// These pass out of a shadow tree, change and submit and others do not.
+	if (stringEqual(evname1, "click") || stringEqual(evname1, "dblclick") ||
+	stringEqual(evname1, "input") || stringEqual(evname1, "focus") ||
+	stringEqual(evname1, "blur"))
+		set_property_bool(cx, e, "composed", true);
+// A click without a pointer has this id.
+	if (stringEqual(evname1, "click"))
+		set_property_number(cx, e, "pointerId", -1);
 	return e;
 }
 
@@ -1631,6 +1782,237 @@ static JSValue nat_logputs(JSContext * cx, JSValueConst this, int argc, JSValueC
     (void) this;
     (void) argc;
     return JS_UNDEFINED;
+}
+
+// Fill a typed array with random bytes, for crypto.getRandomValues().
+// These come from openssl, and are fit for keys and tokens;
+// Math.random() is not. Return false if we could not get them.
+static JSValue nat_random(JSContext * cx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    size_t offset = 0, length = 0, per = 0, size = 0;
+    uint8_t *buf;
+    JSValue ab;
+    bool ok = false;
+    (void) this;
+    if (argc < 1) return JS_FALSE;
+    ab = JS_GetTypedArrayBuffer(cx, argv[0], &offset, &length, &per);
+    if (JS_IsException(ab)) {
+        JS_Release(JS_GetException(cx));
+        return JS_FALSE;
+    }
+    buf = JS_GetArrayBuffer(cx, &size, ab);
+    if (buf && offset <= size && length <= size - offset)
+        ok = (length == 0 || RAND_bytes(buf + offset, (int)length) == 1);
+    JS_Release(ab);
+    return JS_NewBool(cx, ok);
+}
+
+/*********************************************************************
+Compress or expand bytes, for CompressionStream and DecompressionStream.
+eb$zip(format, bytes, expand), where format is gzip, deflate or deflate-raw,
+and bytes is a Uint8Array. Returns an ArrayBuffer, or null if the format
+is unknown or the data is bad, truncated, or followed by junk.
+It is all done in one call; the data is already in memory.
+*********************************************************************/
+
+// don't let a small file expand to fill the machine
+#define ZIP_LIMIT 0x20000000
+
+static JSValue nat_zip(JSContext * cx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    size_t offset = 0, length = 0, per = 0, size = 0;
+    size_t outlen = 0, outsize;
+    uint8_t *in, *out;
+    const char *format;
+    int bits, rc;
+    bool expand, ok = false;
+    z_stream z;
+    JSValue ab, v;
+    (void) this;
+    if (argc < 3) return JS_NULL;
+    format = JS_ToCString(cx, argv[0]);
+    if (!format) {
+        JS_Release(JS_GetException(cx));
+        return JS_NULL;
+    }
+    if (stringEqual(format, "gzip")) bits = 15 + 16;
+    else if (stringEqual(format, "deflate")) bits = 15;
+    else if (stringEqual(format, "deflate-raw")) bits = -15;
+    else bits = 0;
+    JS_FreeCString(cx, format);
+    if (!bits) return JS_NULL;
+    expand = JS_ToBool(cx, argv[2]);
+    ab = JS_GetTypedArrayBuffer(cx, argv[1], &offset, &length, &per);
+    if (JS_IsException(ab)) {
+        JS_Release(JS_GetException(cx));
+        return JS_NULL;
+    }
+    in = JS_GetArrayBuffer(cx, &size, ab);
+    if (!in || offset > size || length > size - offset || length > ZIP_LIMIT) {
+        JS_Release(ab);
+        return JS_NULL;
+    }
+    memset(&z, 0, sizeof(z));
+    rc = expand ? inflateInit2(&z, bits) :
+    deflateInit2(&z, Z_DEFAULT_COMPRESSION, Z_DEFLATED, bits, 8, Z_DEFAULT_STRATEGY);
+    if (rc != Z_OK) {
+        JS_Release(ab);
+        return JS_NULL;
+    }
+    outsize = expand ? length * 4 + 1024 : deflateBound(&z, length) + 64;
+    out = allocMem(outsize);
+    z.next_in = in + offset;
+    z.avail_in = length;
+    while (true) {
+        if (outlen == outsize) {
+            if (outsize >= ZIP_LIMIT) break;
+            outsize *= 2;
+            out = reallocMem(out, outsize);
+        }
+        z.next_out = out + outlen;
+        z.avail_out = outsize - outlen;
+        rc = expand ? inflate(&z, Z_NO_FLUSH) : deflate(&z, Z_FINISH);
+        outlen = outsize - z.avail_out;
+        if (rc == Z_STREAM_END) {
+// anything after the end of the compressed data is an error
+            ok = (z.avail_in == 0);
+            break;
+        }
+// out of room is fine, we make more; anything else is bad data
+        if (rc != Z_OK && rc != Z_BUF_ERROR) break;
+// room to write and nothing more to read: the input stopped early
+        if (z.avail_out && !z.avail_in) break;
+    }
+    if (expand) inflateEnd(&z); else deflateEnd(&z);
+    JS_Release(ab);
+    v = ok ? JS_NewArrayBufferCopy(cx, out, outlen) : JS_NULL;
+    nzFree(out);
+    return v;
+}
+
+/*********************************************************************
+Time zones, for Intl.DateTimeFormat.
+The name of our own zone, like America/Denver, comes from $TZ if that is
+set, or from the link /etc/localtime, or from /etc/timezone.
+*********************************************************************/
+
+static bool zoneNameOK(const char *z)
+{
+    const char *t;
+    if (!isalphaByte(*z) || strlen(z) > 60 || strstr(z, "..")) return false;
+    for (t = z; *t; ++t)
+        if (!isalnumByte(*t) && !strchr("/_+-", *t)) return false;
+    return true;
+}
+
+static const char *localZoneName(void)
+{
+    static char zone[64];
+    static bool done;
+    const char *s;
+    char buf[400];
+    int n;
+    FILE *f;
+    if (done) return zone;
+    done = true;
+    s = getenv("TZ");
+    if (s && *s == ':') ++s;
+    if (s && *s) {
+// $TZ rules, whether it names a zone or not; /etc/localtime is not in play.
+// If it is something like UTC0, we have no name, and javascript says UTC.
+        snprintf(buf, sizeof(buf), "/usr/share/zoneinfo/%s", s);
+        if (zoneNameOK(s) && !access(buf, R_OK))
+            strcpy(zone, s);
+        return zone;
+    }
+    n = readlink("/etc/localtime", buf, sizeof(buf) - 1);
+    if (n > 0) {
+        buf[n] = 0;
+        s = strstr(buf, "zoneinfo/");
+        if (s && zoneNameOK(s + 9)) {
+            strcpy(zone, s + 9);
+            return zone;
+        }
+    }
+    f = fopen("/etc/timezone", "r");
+    if (f) {
+        if (fgets(buf, 64, f)) {
+            buf[strcspn(buf, "\r\n")] = 0;
+            if (zoneNameOK(buf)) strcpy(zone, buf);
+        }
+        fclose(f);
+    }
+    return zone;
+}
+
+static JSValue nat_timezone(JSContext * cx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    (void) this;
+    (void) argc;
+    (void) argv;
+    return JS_NewString(cx, localZoneName());
+}
+
+// The system's table of time zones, as text, one zone per line,
+// with the name in the third tab separated field. Null if there is none.
+static JSValue nat_zonelist(JSContext * cx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    FILE *f = fopen("/usr/share/zoneinfo/zone.tab", "r");
+    char *buf;
+    size_t n;
+    JSValue v;
+    (void) this;
+    (void) argc;
+    (void) argv;
+    if(!f) return JS_NULL;
+// this file is about 20K; refuse anything silly
+    buf = allocMem(200000);
+    n = fread(buf, 1, 200000, f);
+    fclose(f);
+    v = JS_NewStringLen(cx, buf, n);
+    nzFree(buf);
+    return v;
+}
+
+/*********************************************************************
+Minutes east of Greenwich for a named zone at a given time, in ms,
+or null if the system does not know that zone.
+The C library can only tell us about the zone in $TZ, so we change $TZ
+and change it back. Javascript runs in the foreground thread;
+a background thread that asked for the local time in this instant
+could see the other zone.
+*********************************************************************/
+static JSValue nat_tzoffset(JSContext * cx, JSValueConst this, int argc, JSValueConst *argv)
+{
+    const char *z;
+    char *old;
+    char path[120];
+    double ms = 0;
+    time_t t;
+    struct tm tm;
+    long off;
+    (void) this;
+    if (argc < 2) return JS_NULL;
+    z = JS_ToCString(cx, argv[0]);
+    if (!z) return JS_NULL;
+    JS_ToFloat64(cx, &ms, argv[1]);
+    snprintf(path, sizeof(path), "/usr/share/zoneinfo/%s", z);
+    if (!zoneNameOK(z) || access(path, R_OK)) {
+        JS_ReleaseString(z);
+        return JS_NULL;
+    }
+    old = getenv("TZ");
+    if (old) old = cloneString(old);
+    setenv("TZ", z, 1);
+    tzset();
+    t = (time_t) floor(ms / 1000);
+    localtime_r(&t, &tm);
+    off = tm.tm_gmtoff;
+    if (old) setenv("TZ", old, 1); else unsetenv("TZ");
+    tzset();
+    nzFree(old);
+    JS_ReleaseString(z);
+    return JS_NewInt32(cx, (int)(off / 60));
 }
 
 static JSValue nat_prompt(JSContext * cx, JSValueConst this, int argc, JSValueConst *argv)
@@ -2762,32 +3144,33 @@ static JSValue nat_css_start(JSContext * cx, JSValueConst this, int argc, JSValu
 {
 // The selection string has to be allocated - css will use it in place,
 // then free it later.
-	int32_t n;
-	const char *s;
+    int32_t n;
+    const char *s;
+    bool dosheets;
         (void) this;
         (void) argc;
-	JS_ToInt32(cx, &n, argv[0]);
-	s = JS_ToCString(cx, argv[1]);
-	cssDocLoad(n, cloneString(s));
-	JS_ReleaseString(s);
-	return JS_UNDEFINED;
+    JS_ToInt32(cx, &n, argv[0]);
+    s = JS_ToCString(cx, argv[1]);
+    dosheets = JS_ToBool(cx, argv[2]);
+    cssDocLoad(n, cloneString(s), dosheets);
+    JS_ReleaseString(s);
+    return JS_UNDEFINED;
 }
 
 // turn an array of html tags into an array of objects.
 static JSValue objectize(JSContext *cx, Tag **tlist)
 {
-	int i, j;
-	const Tag *t;
-	JSValue a = JS_NewArray(cx);
-	if(!tlist)
-		return a;
-	for (i = j = 0; (t = tlist[i]); ++i) {
-		if (!t->jslink)	// should never happen
-			continue;
-		set_array_element_object(cx, a, j, *((JSValue*)t->jv));
-		++j;
-	}
-	return a;
+    int i, j;
+    const Tag *t;
+    JSValue a = JS_NewArray(cx);
+    if(!tlist)
+        return a;
+    for (i = j = 0; (t = tlist[i]); ++i) {
+        if (!t->jslink) continue; // should never happen
+        set_array_element_object(cx, a, j, *((JSValue*)t->jv));
+        ++j;
+    }
+    return a;
 }
 
 // Turn start into a tag, or 0 if start is doc or win for the current frame.
@@ -3127,7 +3510,17 @@ cleaning up when we really want to run all the finalizers */
                     debugPrint(3, "exec %s%s for context %d job %d",
                     job_type, pbool, cf->gsn, jj);
             } else debugPrint(3, "deleting %s because of freeing context %d", job_type, cf->gsn);
-            if(error_msg) JS_ReleaseString(error_msg);
+            if(error_msg) {
+// the message alone seldom says where, so show the stack as well
+                const char *stack;
+                v = JS_GetPropertyStr(ctx, e->argv[4], "stack");
+                if(JS_IsString(v) && (stack = JS_ToCString(ctx, v))) {
+                    if(*stack) debugPrint(3, "%s", stack);
+                    JS_ReleaseString(stack);
+                }
+                JS_Release(v);
+                JS_ReleaseString(error_msg);
+            }
         }
 
         list_del(&e->link);
@@ -3315,6 +3708,11 @@ static const struct native_descriptor native_list[] = {
     {"eb$falsefunction",  nat_false, 0, 0},
     {"db$flags",  nat_dbf, 0, 0},
     {"logputs",  nat_logputs, 2, 0},
+    {"eb$random",  nat_random, 1, 0},
+    {"eb$zip",  nat_zip, 3, 0},
+    {"eb$timezone",  nat_timezone, 0, 0},
+    {"eb$tzoffset",  nat_tzoffset, 2, 0},
+    {"eb$zonelist",  nat_zonelist, 0, 0},
     {"prompt",  nat_prompt, 2, JS_PROP_ENUMERABLE|JS_PROP_WRITABLE|JS_PROP_CONFIGURABLE},
     {"confirm",  nat_confirm, 1, JS_PROP_ENUMERABLE|JS_PROP_WRITABLE|JS_PROP_CONFIGURABLE},
     {"color2rgb",  nat_rgb, 1, 0},
@@ -3330,8 +3728,8 @@ static const struct native_descriptor native_list[] = {
     {"eb$formSubmit",  nat_formSubmit, 0, 0},
     {"eb$formReset",  nat_formReset, 0, 0},
     {"eb$fetchHTTP",  nat_fetchHTTP, 4, 0},
-    {"querySelectorAll",  nat_qsa, 2, 0},
-    {"querySelector",  nat_qs, 2, 0},
+    {"querySelectorAll",  nat_qsa, 2, JS_PROP_WRITABLE|JS_PROP_CONFIGURABLE},
+    {"querySelector",  nat_qs, 2, JS_PROP_WRITABLE|JS_PROP_CONFIGURABLE},
     {"querySelector0",  nat_qs0, 1, 0},
     {"eb$getter_cd",  getter_cd, 0, 0},
     {"eb$getter_cw",  getter_cw, 0, 0},
@@ -3403,6 +3801,7 @@ JSValue mwo; // master window object
 		fprintf(stderr, "Cannot create javascript runtime environment\n");
 		return;
 	}
+	JS_SetModuleLoaderFunc(jsrt, eb_module_normalize, eb_module_loader, NULL);
 // Different to our own leak tracking; this is quickjs-ng provided. Note it
 // dumps output regardless of debug level.
 #ifdef QJS_LEAK_CHECK

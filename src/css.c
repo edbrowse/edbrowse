@@ -1850,15 +1850,9 @@ copy: ++s;
         }
     }
 
-    int nest = 0;
-
     for (d = d1; d; d = d->next) {
         bool across = true;
         uchar ec = CSS_ERROR_NONE;
-        if(d->error == CSS_ERROR_DELIM) {
-            if(d->which == '1') ++nest;
-            if(d->which == '2') --nest;
-        }
         if (d->error) continue;
         if (!d->selectors) continue; // should never happen
         for (sel = d->selectors; sel; sel = sel->next) {
@@ -2428,7 +2422,7 @@ If n is positive it is the number of the frame, or context.
 This is the css for the window.
 If n is negative it is minus the tag number.
 The tag is shadowroot, with its own private css. */
-void cssDocLoad(int n, char *start)
+void cssDocLoad(int n, char *start, bool dosheets)
 {
     Frame *save_cf = cf;
     Tag *t = 0;
@@ -2457,8 +2451,10 @@ void cssDocLoad(int n, char *start)
     else debugPrint(3, "compile css descriptors context %d", cf->gsn);
     loadstring = initString(&loadstring_l);
     cm->descriptors = cssPieces(start);
-    if(t) run_function_onestring_t(t, "makeSheets1", loadstring);
-    else run_function_onestring_win(cf, "makeSheets0", loadstring);
+    if(dosheets) {
+        if(t) run_function_onestring_t(t, "makeSheets1", loadstring);
+        else run_function_onestring_win(cf, "makeSheets0", loadstring);
+    }
     nzFree0(loadstring);
     debugPrint(3, "css complete");
     if (!cm->descriptors) goto done;

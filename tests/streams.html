@@ -1,0 +1,256 @@
+<head><meta charset=utf-8></head><body>
+<p id=show>start</p>
+<script>
+// Promises settle after this script, and a timer below shows the result.
+msg = "ok";
+finished = false;
+function bad(s) { msg += "|" + s; }
+async function rejects(p) { try { await p; return false; } catch(e) { return e; } }
+async function all(stream) {
+const out = [], r = stream.getReader();
+for(;;) { const {value, done} = await r.read(); if(done) return out; out.push(value); }
+}
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+(async () => {
+try {
+// the classes are there
+for(const n of ["ReadableStream", "WritableStream", "TransformStream",
+"ReadableStreamDefaultReader", "ReadableStreamDefaultController",
+"WritableStreamDefaultWriter", "WritableStreamDefaultController",
+"TransformStreamDefaultController", "CountQueuingStrategy",
+"ByteLengthQueuingStrategy", "TextEncoderStream", "TextDecoderStream"])
+if(typeof window[n] != "function") bad("no " + n);
+try { new ReadableStreamDefaultController; bad("made a controller"); } catch(e) { }
+if(new CountQueuingStrategy({highWaterMark: 3}).highWaterMark !== 3) bad("count strategy");
+if(new ByteLengthQueuingStrategy({highWaterMark: 9}).size(new Uint8Array(5)) !== 5) bad("byte strategy");
+
+// read what start() enqueued
+let rs = new ReadableStream({ start(c) { c.enqueue("a"); c.enqueue("b"); c.close(); } });
+if(rs.locked) bad("locked early");
+let rd = rs.getReader();
+if(!rs.locked) bad("not locked");
+if(!(rd instanceof ReadableStreamDefaultReader)) bad("reader class");
+try { rs.getReader(); bad("second reader"); } catch(e) { if(!(e instanceof TypeError)) bad("second reader error"); }
+let x = await rd.read();
+if(x.value !== "a" || x.done !== false) bad("first read");
+x = await rd.read();
+if(x.value !== "b") bad("second read");
+x = await rd.read();
+if(x.value !== undefined || x.done !== true) bad("end of stream");
+await rd.closed;
+rd.releaseLock();
+if(rs.locked) bad("locked after release");
+if(!await rejects(rd.read())) bad("read after release");
+
+// pull() runs as the queue has room, no more
+let pulls = 0, ctl;
+rs = new ReadableStream({ start(c) { ctl = c; }, pull(c) { c.enqueue(++pulls); } });
+await tick();
+if(pulls !== 1) bad("pulls at start " + pulls);
+if(ctl.desiredSize !== 0) bad("desiredSize " + ctl.desiredSize);
+rd = rs.getReader();
+x = await rd.read();
+await tick();
+if(x.value !== 1 || pulls !== 2) bad("pull after read " + pulls);
+pulls = 0;
+rs = new ReadableStream({ pull(c) { c.enqueue(++pulls); } }, {highWaterMark: 3});
+await tick();
+if(pulls !== 3) bad("pulls to high water mark " + pulls);
+pulls = 0;
+rs = new ReadableStream({ pull(c) { c.enqueue(++pulls); } }, {highWaterMark: 0});
+await tick();
+if(pulls !== 0) bad("pull with no room " + pulls);
+// a read that waits for a later enqueue
+rs = new ReadableStream({ start(c) { ctl = c; } });
+rd = rs.getReader();
+setTimeout(() => { ctl.enqueue("late"); ctl.close(); }, 10);
+x = await rd.read();
+if(x.value !== "late") bad("late read");
+if(!(await rd.read()).done) bad("late close");
+try { ctl.enqueue("z"); bad("enqueue after close"); } catch(e) { if(!(e instanceof TypeError)) bad("enqueue after close error"); }
+
+// cancel and error
+let why;
+rs = new ReadableStream({ start(c) { c.enqueue(1); }, cancel(r) { why = r; } });
+rd = rs.getReader();
+await rd.cancel("stop");
+if(why !== "stop") bad("cancel reason");
+if(!(await rd.read()).done) bad("read after cancel");
+rs = new ReadableStream({ start(c) { c.enqueue(1); c.error("broke"); } });
+rd = rs.getReader();
+if(await rejects(rd.read()) !== "broke") bad("read from errored stream");
+if(await rejects(rd.closed) !== "broke") bad("closed of errored stream");
+rs = new ReadableStream({ pull() { throw "pullfail"; } });
+if(await rejects(rs.getReader().read()) !== "pullfail") bad("pull that throws");
+rs = new ReadableStream;
+rs.getReader();
+if(!(await rejects(rs.cancel()) instanceof TypeError)) bad("cancel a locked stream");
+
+// async iteration, and tee
+rs = new ReadableStream({ start(c) { c.enqueue(1); c.enqueue(2); c.enqueue(3); c.close(); } });
+let sum = 0;
+for await (const v of rs) sum += v;
+if(sum !== 6) bad("for await " + sum);
+if(rs.locked) bad("locked after for await");
+rs = new ReadableStream({ start(c) { c.enqueue("x"); c.enqueue("y"); c.close(); } });
+let [t1, t2] = rs.tee();
+if(!rs.locked) bad("tee does not lock");
+if((await all(t1)).join("") != "xy" || (await all(t2)).join("") != "xy") bad("tee");
+
+// a byte stream
+rs = new ReadableStream({ type: "bytes", start(c) {
+if(!(c instanceof ReadableByteStreamController)) bad("byte controller");
+c.enqueue(new Uint8Array([1,2,3])); c.close(); } });
+x = await rs.getReader().read();
+if(!(x.value instanceof Uint8Array) || x.value.length !== 3) bad("byte stream");
+
+// writing
+let log = "";
+let ws = new WritableStream({
+start(c) { if(!(c instanceof WritableStreamDefaultController)) bad("write controller"); log += "s"; },
+write(chunk) { log += chunk; return tick(); },
+close() { log += "c"; } });
+let wr = ws.getWriter();
+if(!ws.locked) bad("writer does not lock");
+if(wr.desiredSize !== 1) bad("writer desiredSize " + wr.desiredSize);
+let p1 = wr.write("1");
+if(wr.desiredSize !== 0) bad("desiredSize after write " + wr.desiredSize);
+let waited = false;
+wr.ready.then(() => { waited = log.includes("1"); });
+wr.write("2");
+await p1;
+await wr.ready;
+if(!waited) bad("ready did not wait");
+await wr.close();
+if(log != "s12c") bad("write order " + log);
+await wr.closed;
+if(!(await rejects(wr.write("3")) instanceof TypeError)) bad("write after close");
+// the sink fails
+ws = new WritableStream({ write() { throw "sinkfail"; } });
+wr = ws.getWriter();
+if(await rejects(wr.write(1)) !== "sinkfail") bad("write that throws");
+if(await rejects(wr.closed) !== "sinkfail") bad("closed after failed write");
+if(await rejects(wr.write(2)) !== "sinkfail") bad("write to errored stream");
+// abort
+why = null;
+let sig;
+ws = new WritableStream({ start(c) { sig = c.signal; }, abort(r) { why = r; } });
+wr = ws.getWriter();
+await wr.abort("quit");
+if(why !== "quit") bad("abort reason");
+if(!sig.aborted || sig.reason !== "quit") bad("controller signal");
+if(await rejects(wr.closed) !== "quit") bad("closed after abort");
+// sizes
+ws = new WritableStream({ write() { return new Promise(() => {}); } },
+new ByteLengthQueuingStrategy({highWaterMark: 10}));
+wr = ws.getWriter();
+wr.write(new Uint8Array(4));
+if(wr.desiredSize !== 6) bad("byte desiredSize " + wr.desiredSize);
+
+// pipes
+log = "";
+rs = new ReadableStream({ start(c) { c.enqueue("p"); c.enqueue("q"); c.close(); } });
+ws = new WritableStream({ write(chunk) { log += chunk; }, close() { log += "!"; } });
+x = await rs.pipeTo(ws);
+if(x !== undefined || log != "pq!") bad("pipeTo " + log);
+if(rs.locked || ws.locked) bad("locked after pipe");
+log = "";
+rs = new ReadableStream({ start(c) { c.enqueue("p"); c.close(); } });
+ws = new WritableStream({ write(chunk) { log += chunk; }, close() { log += "!"; } });
+await rs.pipeTo(ws, {preventClose: true});
+if(log != "p") bad("preventClose " + log);
+await ws.getWriter().write("more");
+if(log != "pmore") bad("write after pipe " + log);
+// the source fails, and the destination is aborted
+why = null;
+rs = new ReadableStream({ start(c) { c.error("srcfail"); } });
+ws = new WritableStream({ abort(r) { why = r; } });
+if(await rejects(rs.pipeTo(ws)) !== "srcfail" || why !== "srcfail") bad("pipe from errored source");
+// the destination fails, and the source is canceled
+why = null;
+rs = new ReadableStream({ pull(c) { c.enqueue(1); }, cancel(r) { why = r; } });
+ws = new WritableStream({ write() { throw "destfail"; } });
+if(await rejects(rs.pipeTo(ws)) !== "destfail" || why !== "destfail") bad("pipe to failing sink");
+// stopped by a signal
+let ac = new AbortController;
+rs = new ReadableStream({ start(c) { ctl = c; } });
+ws = new WritableStream;
+let pp = rs.pipeTo(ws, {signal: ac.signal});
+ac.abort();
+x = await rejects(pp);
+if(!x || x.name != "AbortError") bad("pipe signal");
+rs = new ReadableStream;
+rs.getReader();
+if(!(await rejects(rs.pipeTo(new WritableStream)) instanceof TypeError)) bad("pipe a locked stream");
+
+// transform
+let ts = new TransformStream({
+start(c) { if(!(c instanceof TransformStreamDefaultController)) bad("transform controller"); },
+transform(chunk, c) { c.enqueue(chunk.toUpperCase()); c.enqueue("-"); },
+flush(c) { c.enqueue("end"); } });
+if(!(ts.readable instanceof ReadableStream) || !(ts.writable instanceof WritableStream)) bad("transform sides");
+rs = new ReadableStream({ start(c) { c.enqueue("a"); c.enqueue("b"); c.close(); } });
+x = (await all(rs.pipeThrough(ts))).join("");
+if(x != "A-B-end") bad("pipeThrough " + x);
+// with no transformer the chunks pass through
+ts = new TransformStream;
+wr = ts.writable.getWriter();
+wr.write("same"); wr.close();
+x = (await all(ts.readable)).join("");
+if(x != "same") bad("identity transform " + x);
+ts = new TransformStream({ transform() { throw "tfail"; } });
+wr = ts.writable.getWriter();
+wr.write(1).catch(() => {});
+if(await rejects(ts.readable.getReader().read()) !== "tfail") bad("transform that throws");
+
+// text, with a character split between two chunks
+ts = new TextEncoderStream;
+wr = ts.writable.getWriter();
+wr.write("h\u00e9"); wr.close();
+x = await all(ts.readable);
+if(x.length !== 1 || !(x[0] instanceof Uint8Array) || x[0].length !== 3) bad("TextEncoderStream");
+ts = new TextDecoderStream;
+if(ts.encoding != "utf-8") bad("decoder encoding");
+wr = ts.writable.getWriter();
+wr.write(new Uint8Array([104, 0xc3])); wr.write(new Uint8Array([0xa9, 0xe2, 0x82])); wr.write(new Uint8Array([0xac])); wr.close();
+x = (await all(ts.readable)).join("");
+if(x != "h\u00e9\u20ac") bad("TextDecoderStream " + escape(x));
+
+// bodies
+let r = new Response("h\u00e9llo");
+if(r.bodyUsed !== false) bad("bodyUsed at start");
+if(!(r.body instanceof ReadableStream)) bad("Response.body");
+let r2 = r.clone();
+if(r.bodyUsed || r2.bodyUsed) bad("clone uses the body");
+if(await r2.text() != "h\u00e9llo") bad("text of clone");
+x = await all(r.body);
+if(x.length !== 1 || x[0].length !== 6) bad("read of body");
+if(!r.bodyUsed) bad("bodyUsed after read");
+if(new Response().body !== null) bad("null body");
+if(await new Response().text() !== "") bad("text of null body");
+if((await new Response("abc").arrayBuffer()).byteLength !== 3) bad("arrayBuffer of string");
+if(await new Response(new Uint8Array([104, 105])).text() != "hi") bad("text of bytes");
+if(await new Response(new Blob(["blob"]).stream()).text() != "blob") bad("Blob.stream");
+rs = new ReadableStream({ start(c) { c.enqueue(new Uint8Array([79])); c.enqueue(new Uint8Array([75])); c.close(); } });
+r = new Response(rs);
+if(r.body !== rs) bad("stream body");
+r2 = r.clone();
+if(await r.text() != "OK" || await r2.text() != "OK") bad("clone of stream body");
+if((await new Response(new Blob(["12345"]).stream()).blob()).size !== 5) bad("blob of stream body");
+r = new Request("streams.html", {method: "POST", body: "post"});
+if(!(r.body instanceof ReadableStream)) bad("Request.body");
+} catch(e) { msg = "blowup " + e + "<br>" + String(e.stack).replace(/\n/g, "<br>"); }
+finished = true;
+})();
+
+tries = 0;
+check = () => {
+if(finished || ++tries == 60) {
+if(!finished) msg += "|did not finish";
+document.getElementById("show").innerHTML = msg;
+} else setTimeout(check, 50);
+};
+check();
+</script>
+</body>

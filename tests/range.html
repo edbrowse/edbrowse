@@ -390,6 +390,16 @@ r1.deleteContents();
 check((r1.startContainer == div && r1.startOffset == 0), "delcon by select start");
 check((r1.endContainer == div && r1.endOffset == 0), "delcon by select end");
 
+// html parsed into a fragment
+{
+const f = document.createRange().createContextualFragment("<b>one</b>text<i id=ccf>two</i>");
+if(f.nodeType != 11) msg += "|createContextualFragment is not a fragment";
+else if(f.childNodes.length != 3 || f.firstChild.nodeName != "B" ||
+f.childNodes[1].data != "text" || f.lastChild.id != "ccf") msg += "|createContextualFragment children";
+else if(f.firstChild.parentNode != f) msg += "|createContextualFragment parent";
+if(document.createRange().createContextualFragment("").childNodes.length != 0) msg += "|createContextualFragment empty";
+}
+
 show.textContent = msg;
 } catch(e) { show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>");}
 </script>

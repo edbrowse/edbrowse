@@ -1,0 +1,69 @@
+<head></head><body>
+<p id=show>start</p>
+<script>
+try {
+msg = "ok";
+function done() { document.getElementById("show").innerHTML = msg; }
+
+// a data: url is its own response, for xhr and for fetch
+x = new XMLHttpRequest;
+x.open("GET", "data:text/plain,hello%20world", false);
+x.send();
+if(x.status !== 200 || x.responseText != "hello world") msg += `|plain ${x.status} ${x.responseText}`;
+if(x.getResponseHeader("content-type") != "text/plain") msg += "|content type " + x.getResponseHeader("content-type");
+x = new XMLHttpRequest;
+x.open("GET", "data:application/json;base64,eyJhIjo3fQ==", false);
+x.send();
+if(x.responseText != '{"a":7}') msg += "|base64 " + x.responseText;
+if(x.getResponseHeader("content-type") != "application/json") msg += "|base64 content type";
+x = new XMLHttpRequest;
+x.open("GET", "data:,bare", false);
+x.send();
+if(x.responseText != "bare") msg += "|bare " + x.responseText;
+
+// asynchronous, the response comes later
+x = new XMLHttpRequest;
+late = "";
+x.onload = () => { late = x.responseText; };
+x.open("GET", "data:text/plain,later");
+x.send();
+if(late) msg += "|async xhr was not async";
+
+fetched = failed = blobbed = "";
+fetch("data:text/plain;base64,Zm91bmQ=").then(r => {
+if(!r.ok || r.status !== 200) fetched = "not ok";
+else return r.text().then(t => { fetched = t; });
+}).catch(e => { fetched = "rejected " + e; });
+fetch("data:text/plain;base64,!!!").then(() => { failed = "resolved"; }, e => { failed = e.name; });
+fetch(URL.createObjectURL(new Blob(["from a blob"]))).then(r => r.text()).then(
+t => { blobbed = t; }, e => { blobbed = "rejected " + e; });
+
+// idle callbacks
+idle = "";
+requestIdleCallback(d => {
+if(typeof d.timeRemaining != "function" || !(d.timeRemaining() >= 0) || d.didTimeout !== false) msg += "|idle deadline";
+idle += "a";
+});
+id = requestIdleCallback(() => { idle += "b"; });
+if(typeof id != "number") msg += "|idle id";
+cancelIdleCallback(id);
+if(idle) msg += "|idle ran at once";
+
+l = navigator.languages;
+if(!Array.isArray(l) || l[0] !== navigator.language) msg += "|navigator.languages";
+
+tries = 0;
+check = () => {
+if(late && fetched && failed && blobbed && idle || ++tries == 40) {
+if(late != "later") msg += "|async xhr " + late;
+if(fetched != "found") msg += "|fetch " + fetched;
+if(failed != "TypeError") msg += "|bad data url " + failed;
+if(blobbed != "from a blob") msg += "|blob url " + blobbed;
+if(idle != "a") msg += "|idle " + idle;
+done();
+} else setTimeout(check, 50);
+};
+check();
+} catch(e) { msg = "blowup " + e + "<br>" + e.stack.replace(/\n/g, "<br>"); done(); }
+</script>
+</body>

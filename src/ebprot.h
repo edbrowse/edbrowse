@@ -474,7 +474,7 @@ void ircClose(Window *w);
 void writeShortCache(void);
 bool matchMedia(char *t);
 Frame *frameFromWindow(int gsn);
-void cssDocLoad(int frameNumber, char *s);
+void cssDocLoad(int frameNumber, char *s, bool dosheets);
 void cssFrameFree(Frame *f);
 void cssTagFree(Tag *t);
 Tag **querySelectorAll(const char *selstring, Tag *top);

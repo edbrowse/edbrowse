@@ -135,8 +135,72 @@ h = "";
 dh.dispatchEvent(event);
 if(h != "d2b3") msg += `|event trail ${h}`;
 
-show.innerHTML = msg;
 } catch(e) { show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>"); broken = true; }
 }
 </script>
+
+<my-late id=late>late</my-late>
+<script>
+if(!broken) {
+// whenDefined is more complicated. Promise is involved,
+// so we have to set timers and wait for promise to settle.
+try {
+left = 3;
+function done() { if(--left == 0) show.textContent = msg; }
+trail = "";
+class Early extends HTMLElement { }
+customElements.define("my-early", Early);
+customElements.whenDefined("my-early").then(function(c) {
+if(c !== Early) msg += "|early class";
+done();
+});
+class Late extends HTMLElement { connectedCallback() { trail += "c"; } }
+p1 = customElements.whenDefined("my-late");
+p2 = customElements.whenDefined("my-late");
+if(!(p1 instanceof Promise)) msg += "|not a promise";
+if(p1 !== p2) msg += "|two promises for one name";
+resolved = false;
+p1.then(function(c) {
+resolved = true;
+if(c !== Late) msg += "|late class";
+if(!(document.getElementById("late") instanceof Late)) msg += "|tag not upgraded";
+if(trail != "c") msg += "|connectedCallback " + trail;
+done();
+});
+customElements.whenDefined("nodash").then(function() { msg += "|bad name resolved"; done(); },
+function(e) { if(e.name != "SyntaxError") msg += "|bad name " + e.name; done(); });
+setTimeout(function() {
+if(resolved) msg += "|resolved before define";
+customElements.define("my-late", Late);
+}, 20);
+if(typeof customElements.upgrade != "function") msg += "|no upgrade";
+else if(customElements.upgrade(document.body) !== undefined) msg += "|upgrade returns";
+
+// The adapter for es5 classes replaces HTMLElement with a function
+// that has the same prototype; the bare name has to follow the window.
+orig = HTMLElement;
+window.HTMLElement = function HTMLElement() { return Reflect.construct(orig, [], this.constructor); };
+if(HTMLElement === orig) msg += "|HTMLElement not replaced";
+HTMLElement.prototype = orig.prototype;
+Object.setPrototypeOf(HTMLElement, orig);
+if(!(document.body instanceof HTMLElement)) msg += "|instanceof after replace";
+function Old() { return HTMLElement.call(this) || this; }
+Old.prototype = Object.create(HTMLElement.prototype, {constructor: {value: Old}});
+Object.setPrototypeOf(Old, HTMLElement);
+customElements.define("my-old", Old);
+o = document.createElement("my-old");
+if(!(o instanceof Old) || !(o instanceof orig)) msg += "|es5 element";
+window.HTMLElement = orig;
+
+// now let the promise settle
+var tries = 0;
+function poll() { if(left > 0 && ++tries < 40) { setTimeout(poll, 50); return; }
+if(left > 0) msg += "|timeout"; }
+poll();
+
+show.textContent = msg;
+} catch(e) { show.innerHTML = "blowup " + e + "<br" + e.stack.replace(/\n/g, "<br>"); broken = true; }
+}
+</script>
+
 </body>

@@ -1,0 +1,70 @@
+<head>
+<script type="importmap">
+{
+"imports": {
+"bare": "./modules/a.js",
+"pkg/": "./modules/",
+"/modules/top.js": "./modules/top.js"
+},
+"scopes": {
+"./modules/sub/": { "bare": "./modules/sub/scoped.js" }
+}
+}
+</script>
+</head><body>
+<p id=show>start</p>
+<script type=module>
+import {a, viaRel, meta as ameta} from "bare";
+import {c, bumped} from "pkg/c.js";
+import d, {scoped, up, fromRoot, meta as dmeta} from "./modules/sub/d.js";
+import * as bmod from "./modules/b.js";
+
+/* in edbrowse, this test runs from a website, and also using local files.
+Thus it is part of runtests -l, for the local files,
+tests that do not require the internet.
+However, under chrome, this module test has to be on a website.
+Example: cp -r module.html modules edbrowse-origin-directory
+Then within edbrowse, write the url:
+http://www.edbrowse.org/module.html
+<chromeline
+headless chrome says ok, and confirms we are doing the right thing.
+Thereafter it is enough to test under edbrowse, which can be done locally. */
+
+let msg = "ok";
+try {
+if(a != "a") msg += "|bare name through the map";
+if(viaRel != "b") msg += "|relative import inside a module";
+if(c != "c") msg += "|prefix in the map";
+if(d != "d") msg += "|default export";
+if(scoped != "scoped") msg += `|scope gave ${scoped}`;
+if(up != "b") msg += "|import from the directory above";
+if(fromRoot != "top") msg += "|import from the root, remapped";
+// a module is loaded once, whoever imports it
+if(bumped != 1 || bmod.count != 1) msg += `|module ran ${bmod.count} times`;
+if(!import.meta.url.endsWith("module.html")) msg += `|meta of the page ${import.meta.url}`;
+if(!ameta.endsWith("modules/a.js")) msg += `|meta of a ${ameta}`;
+if(!dmeta.endsWith("modules/sub/d.js")) msg += `|meta of d ${dmeta}`;
+// import as a function, same module, and a failure that can be caught
+const dyn = await import("pkg/c.js");
+if(dyn.c != "c" || bmod.count != 1) msg += "|dynamic import";
+const again = await import("./modules/b.js");
+if(again !== bmod) msg += "|dynamic import made a second copy";
+let failed = false;
+try { await import("./modules/missing.js"); } catch(e) { failed = true; }
+if(!failed) msg += "|missing module did not fail";
+failed = false;
+try { await import("nosuchname"); } catch(e) { failed = true; }
+if(!failed) msg += "|unmapped bare name did not fail";
+} catch(e) { msg = "blowup " + e; }
+window.modresult = msg;
+</script>
+<script>
+// The module finishes in its own time, so wait for it here, on a timer.
+tries = 0;
+(function check() {
+if(window.modresult || ++tries == 60)
+document.getElementById("show").innerHTML = window.modresult || "module did not finish";
+else setTimeout(check, 50);
+})();
+</script>
+</body>

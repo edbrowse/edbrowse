@@ -1,0 +1,28 @@
+<head></head><body>
+<p id=show>start</p>
+<script>
+try {
+msg = "ok";
+left = 4;
+function done() { if(--left == 0) document.getElementById("show").innerHTML = msg; }
+function check(name, p, want) {
+p.then(function(u) {
+if(!(u instanceof Uint8Array)) msg += "|" + name + " not a Uint8Array";
+else if(Array.from(u).join(",") != want) msg += "|" + name + " " + Array.from(u).join(",");
+done();
+}, function(e) { msg += "|" + name + " rejected " + e; done(); });
+}
+check("blob", new Blob(["abc"]).bytes(), "97,98,99");
+check("slice", new Blob(["abcdef"]).slice(2, 4).bytes(), "99,100");
+check("response", new Response("hi").bytes(), "104,105");
+check("request", new Request("http://localhost/", {method: "POST", body: "yo"}).bytes(), "121,111");
+r = new Response("x");
+r.bytes();
+if(!r.bodyUsed) msg += "|body not used";
+} catch(e) { msg += "|blowup " + e; document.getElementById("show").innerHTML = msg; }
+var tries = 0;
+function poll() { if(left > 0 && ++tries < 40) { setTimeout(poll, 50); return; }
+if(left > 0) document.getElementById("show").innerHTML = msg + "|timeout"; }
+poll();
+</script>
+</body>

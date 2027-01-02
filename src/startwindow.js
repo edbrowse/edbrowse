@@ -41,7 +41,10 @@ this.natok = ()=>[];
 this.eb$frameElement = function() { return this}
 this.eb$getter_cd = ()=>null;
 this.eb$getter_cw = ()=>null;
+    this.win$close = function() { };
+    this.eb$zonelist = () => null;
     this.querySelector0 = () => null;
+    this.querySelectorAll = () => [];
     this.querySelector = () => null;
     this.resolveURL = (base, h) => h;
     this.eb$playAudio = ()=>null;
@@ -111,6 +114,8 @@ this.swp = function(k, v) { odp(window, k, {value:v})}
 this.swpv = function(k, v) { odp(window, k, {value:v,enumerable:true})}
 // unseen, but changeable
 this.swpc = function(k, v) { odp(window, k, {value:v, writable:true, configurable:true})}
+// visible and changeable, for the functions that pages replace
+this.swpvc = function(k, v) { odp(window, k, {value:v, enumerable:true, writable:true, configurable:true})}
 
 // establish the prototype for inheritance, then set dom$class
 // this is called as each html element is built
@@ -295,12 +300,12 @@ for(let f of ["UnsupportedError",
 "checkDownward", "simpleHtmlEscape", "appendFragment",
 "appendFragment$nm", "insertFragment", "insertFragment$nm", "checkUpward", "collection"])
     swp(f, mw$[f]);
-for(let f of ["close"])
-    swpv(f, mw$[f]);
+// this was mw$.close, which does not exist, so window.close was undefined
+swpvc("close", win$close);
 for(let f of ["scroll", "scrollTo", "scrollBy", "scrollByLines", "scrollByPages"])
-    swpv(f, mw$.eb$voidfunction);
-swpv("blur", ()=>(document.activeElement = null))
-swpv("focus", ()=>(document.activeElement = document.body))
+    swpvc(f, mw$.eb$voidfunction);
+swpvc("blur", ()=>(document.activeElement = null))
+swpvc("focus", ()=>(document.activeElement = document.body))
 swpv("self", window)
 this.print = ()=>  alert("javascript is trying to print this document")
 this.stop = ()=>  alert("javascript is trying to stop the browse process")
@@ -626,6 +631,9 @@ I hope I never do, because there is no other way.
 Object.setPrototypeOf(window, Window.prototype);
 window.toString = ()=>"[object Window]";
 
+// pages can replace the global querySelectorAll, so keep our own
+swp("eb$qsa", querySelectorAll);
+
 class Node extends EventTarget
 {
     constructor()
@@ -750,7 +758,7 @@ class Node extends EventTarget
     querySelectorAll(c, s)
     {
         const nl = new NodeList;
-        collection(nl).push(...querySelectorAll.call(this, c, s));
+        collection(nl).push(...eb$qsa.call(this, c, s));
         return nl;
     }
 
@@ -997,6 +1005,35 @@ class Node extends EventTarget
     }
 
     cloneNode(deep) { return mw$.cloneNodeHelper(this,deep, 0); }
+
+    isSameNode(z) { return this === z; }
+
+// Same type, name, value, attributes in any order, and equal children.
+    isEqualNode(z)
+    {
+        if(!z || typeof z != "object") return false;
+        if(this === z) return true;
+        if(this.nodeType != z.nodeType || this.nodeName != z.nodeName) return false;
+        if(this.nodeType == 1) {
+            const a1 = this.attributes, a2 = z.attributes;
+            const l1 = a1 ? a1.length : 0, l2 = a2 ? a2.length : 0;
+            if(l1 != l2) return false;
+            for(let i = 0; i < l1; ++i) {
+                const name = a1[i].name;
+                if(!z.hasAttribute(name) || z.getAttribute(name) !== a1[i].value) return false;
+            }
+        } else if(this.nodeType == 10) {
+            if(this.name != z.name || this.publicId != z.publicId || this.systemId != z.systemId) return false;
+        } else if(this.nodeType != 9 && this.nodeType != 11) {
+            if(this.nodeValue !== z.nodeValue) return false;
+        }
+        const c1 = this.childNodes, c2 = z.childNodes;
+        const n1 = c1 ? c1.length : 0, n2 = c2 ? c2.length : 0;
+        if(n1 != n2) return false;
+        for(let i = 0; i < n1; ++i)
+            if(!c1[i].isEqualNode(c2[i])) return false;
+        return true;
+    }
 
 // Static function to find the common ancestor of two nodes.
     static commonAncestor(y, z, result)
@@ -1509,6 +1546,19 @@ We set up for HR.onsubmit, for example; other browsers might not. */
 
     hasAttribute(name) { return this.getAttribute(name) !== null; }
 
+    // returns true if the attribute is there afterwards
+    toggleAttribute(name, force)
+    {
+        if(this.hasAttribute(name)) {
+            if(force === true) return true;
+            this.removeAttribute(name);
+            return false;
+        }
+        if(force === false) return false;
+        this.setAttribute(name, "");
+        return true;
+    }
+
     getAttributeNames()
     {
         const a = [];
@@ -1835,11 +1885,19 @@ running script calls setAttribute, then we want to observe the change. */
         return Element.getElementSibling(this,"previous");
     }
 
+    // out with the old children, in with these
+    replaceChildren()
+    {
+        while(this.firstChild) this.removeChild(this.firstChild);
+        this.append(...arguments);
+    }
+
     append()
     {
         const additions = [];
         for(let c of arguments) {
-            if(typeof c == "string") c = document.createTextNode(c);
+            // anything that is not a node becomes text
+            if(!(c && typeof c == "object" && c.nodeType)) c = document.createTextNode("" + c);
             if(c.nodeType == 11) { // descend into fragment
                 // make one mutation record to delete all the nodes under fragment
                 // but fragment isn't rooted and it shouldn't matter.
@@ -1868,7 +1926,8 @@ running script calls setAttribute, then we want to observe the change. */
         const additions = [];
         const first = this.firstChild;
         for(let c of arguments) {
-            if(typeof c == "string") c = document.createTextNode(c);
+            // anything that is not a node becomes text
+            if(!(c && typeof c == "object" && c.nodeType)) c = document.createTextNode("" + c);
             if(c.nodeType == 11) { // descend into fragment
                 const deletions = [];
                 for(let f of Array.from(c.childNodes)) {
@@ -1896,7 +1955,8 @@ running script calls setAttribute, then we want to observe the change. */
         if(!p) return;
         const additions = [];
         for(let c of arguments) {
-            if(typeof c == "string") c = document.createTextNode(c);
+            // anything that is not a node becomes text
+            if(!(c && typeof c == "object" && c.nodeType)) c = document.createTextNode("" + c);
             if(c.nodeType == 11) { // descend into fragment
                 const deletions = [];
                 for(let f of Array.from(c.childNodes)) {
@@ -1925,7 +1985,8 @@ running script calls setAttribute, then we want to observe the change. */
         const n = this.nextSibling;
         const additions = [];
         for(let c of arguments) {
-            if(typeof c == "string") c = document.createTextNode(c);
+            // anything that is not a node becomes text
+            if(!(c && typeof c == "object" && c.nodeType)) c = document.createTextNode("" + c);
             if(c.nodeType == 11) { // descend into fragment
                 const deletions = [];
                 for(let f of Array.from(c.childNodes)) {
@@ -1954,7 +2015,8 @@ running script calls setAttribute, then we want to observe the change. */
         const n = this.nextSibling;
         const additions = [];
         for(let c of arguments) {
-            if(typeof c == "string") c = document.createTextNode(c);
+            // anything that is not a node becomes text
+            if(!(c && typeof c == "object" && c.nodeType)) c = document.createTextNode("" + c);
             if(c.nodeType == 11) { // descend into fragment
                 const deletions = [];
                 for(let f of Array.from(c.childNodes)) {
@@ -2175,9 +2237,11 @@ for (const e of [
 
 // these have node type 1, just like HTMLElement.
 SVGElement.prototype.nodeType = 1;
+// We lay nothing out, so the box of a shape is empty, like getBoundingClientRect.
+SVGGraphicsElement.prototype.getBBox = function() { return {x: 0, y: 0, width: 0, height: 0}; };
 
 // The html element, which spans the DOM nodes that you know and love.
-class HTMLElement extends Element
+this.HTMLElement = class HTMLElement extends Element
 {
     constructor() { super(); }
 
@@ -2196,13 +2260,13 @@ class HTMLElement extends Element
 
     get nodeValue()
     {
-        return this.nodeType == 3 ? this.data :
+        return (this.nodeType == 3 || this.nodeType == 8) ? this.data :
         this.nodeType == 4 ? this.text : null;
     }
 
     set nodeValue(h)
     {
-        if(this.nodeType == 3) this.data = h;
+        if(this.nodeType == 3 || this.nodeType == 8) this.data = h;
         if (this.nodeType == 4) this.text = h ;
     }
 
@@ -2253,7 +2317,8 @@ class HTMLElement extends Element
 
     click()
     {
-        if (!this.disabled) this.dispatchEvent(new MouseEvent("click"));
+        if (!this.disabled) this.dispatchEvent(new PointerEvent("click",
+            {bubbles: true, cancelable: true, composed: true, pointerId: -1}));
     }
 
 // helper functions for textContent
@@ -2316,7 +2381,7 @@ set innerText(h) { return HTMLElement.newTextUnder(this, h); }
         tp.offsetLeft = 0.0;
     }
 
-}
+};
 swdc(HTMLElement);
 
 // Even before <html>, we might have a DocType directive.
@@ -2330,6 +2395,8 @@ class DocType extends HTMLElement
     }
 }
 swdc(DocType);
+// its name in the standard
+swp("DocumentType", DocType);
 
 // <html>
 class HTMLHtmlElement extends HTMLElement
@@ -2617,6 +2684,8 @@ all those classes will exist. */
         case "hr": c = new HTMLHRElement; break;
         case "blockquote": case "q": c = new HTMLQuoteElement; break;
         case "details": c = new HTMLDetailsElement; break;
+        case "slot": c = new HTMLSlotElement; break;
+        case "dialog": c = new HTMLDialogElement; break;
         case "title":
             // in isolation, I have no idea if this is an html title or an svg title.
             // we just have to guess.
@@ -2690,6 +2759,24 @@ all those classes will exist. */
     createElementNS(nsurl,s)
     {
         let mismatch = false;
+        // An svg element gets its svg class, as it does when the parser finds it.
+        // This is how scripts draw, so they expect methods like getBBox.
+        if(nsurl == "http://www.w3.org/2000/svg" && typeof s == "string" && s.match(/^[a-zA-Z][\w-]*$/)) {
+            const svgclass = {svg: "SVGSVGElement", path: "SVGPathElement",
+            polygon: "SVGPolygonElement", ellipse: "SVGEllipseElement",
+            rect: "SVGRectElement", linearGradient: "SVGLinearGradientElement",
+            defs: "SVGDefsElement", stop: "SVGStopElement", mask: "SVGMaskElement",
+            use: "SVGUseElement", g: "SVGGElement", title: "SVGTitleElement",
+            style: "SVGStyleElement"};
+            const c = new window[svgclass[s] || "SVGElement"];
+            odp(c, "nodeName", {value:s,writable:true,configurable:true});
+            odp(c, "tagName", {value:s,writable:true,configurable:true});
+            c.namespaceURI = new z$URL(nsurl);
+            c.prefix = "";
+            c.localName = s;
+            domLinkage('c', c, s);
+            return c;
+        }
         let u = this.createElement(s);
         if(!u) return null;
         if(!nsurl) nsurl = "";
@@ -2955,6 +3042,8 @@ class HTMLImageElement extends HTMLElement
     constructor() { super(); }
     get alt() { return this.getAttribute("alt"); }
     set alt(v) { this.setAttribute("alt", v); }
+    // we never decode an image, so there is nothing to wait for
+    decode() { return Promise.resolve(); }
 }
 swdc(HTMLImageElement);
 window.Image = HTMLImageElement; // alias
@@ -3026,6 +3115,8 @@ class HTMLScriptElement extends HTMLElement
 
     get defer() { return this.hasAttribute("defer"); }
     set defer(v) { if(v === false) this.removeAttribute("defer"); else this.setAttribute("defer", ""); }
+    get noModule() { return this.hasAttribute("nomodule"); }
+    set noModule(v) { if(v === false) this.removeAttribute("nomodule"); else this.setAttribute("nomodule", ""); }
     get async() { return this.hasAttribute("async"); }
     set async(v) { if(v === false) this.removeAttribute("async"); else this.setAttribute("async", ""); }
 
@@ -3162,7 +3253,8 @@ if this is a radio button. */
     {
         if (this.disabled) return;
         // dispatch the click event, as HTMLElement would have done.
-        let e = new MouseEvent("click");
+        let e = new PointerEvent("click",
+            {bubbles: true, cancelable: true, composed: true, pointerId: -1});
         if(!this.dispatchEvent(e)) return;
         // click handlers did not say no - let's continue.
         let nn = this.nodeName, t = this.type;
@@ -3723,6 +3815,66 @@ class HTMLDetailsElement extends HTMLElement
 }
 swdc(HTMLDetailsElement);
 
+// <slot> in a shadow root stands for the children of the host that ask for it.
+class HTMLSlotElement extends HTMLElement
+{
+    constructor() { super(); }
+    get name() { return this.getAttribute("name") || ""; }
+    set name(v) { this.setAttribute("name", v); }
+    assignedNodes(o)
+    {
+        let a = [];
+        const root = this.getRootNode();
+        const host = root && root.eb$shadowNode;
+        // if two slots have the same name, the first one gets the nodes
+        if(host && mw$.eb$slotfor(root, this.name) === this)
+            for(const c of host.childNodes) {
+                if(c.nodeType == 1 ? (c.getAttribute("slot") || "") == this.name :
+                c.nodeType == 3 && !this.name) a.push(c);
+            }
+        // with nothing assigned, flatten gives the slot's own fallback content
+        if(!a.length && typeof o == "object" && o && o.flatten)
+            a = Array.from(this.childNodes);
+        return a;
+    }
+    assignedElements(o) { return this.assignedNodes(o).filter((n) => n.nodeType == 1); }
+    assign() { }
+}
+swdc(HTMLSlotElement);
+// <dialog>
+class HTMLDialogElement extends HTMLElement
+{
+    #modal = false;
+    constructor() { super(); this.returnValue = ""; }
+    get open() { return this.hasAttribute("open"); }
+    set open(v) { if(v === false) this.removeAttribute("open"); else this.setAttribute("open", ""); }
+    show() { if(!this.open) this.open = true, this.#modal = false; }
+    showModal()
+    {
+        if(this.open && this.#modal) return;
+        if(this.open) throw new DOMException("The dialog is already open as a non-modal dialog.", "InvalidStateError");
+        if(!this.isConnected) throw new DOMException("The element is not in a Document.", "InvalidStateError");
+        this.open = true, this.#modal = true;
+    }
+    close(v)
+    {
+        if(!this.open) return;
+        if(v !== undefined) this.returnValue = "" + v;
+        this.open = false, this.#modal = false;
+        // our events bubble unless told otherwise; this one does not
+        setTimeout(() => this.dispatchEvent(new Event("close", {bubbles: false, cancelable: false})), 0);
+    }
+    requestClose(v) { this.close(v); }
+}
+swdc(HTMLDialogElement);
+
+// the slot, in the parent's open shadow root, that this element lands in
+odp(Element.prototype, "assignedSlot", {get() {
+    const p = this.parentNode;
+    const root = p && p.shadowRoot;
+    return root ? mw$.eb$slotfor(root, this.getAttribute("slot") || "") : null;
+}, configurable: true});
+
 // <object>
 class HTMLObjectElement extends HTMLElement
 {
@@ -3730,12 +3882,36 @@ class HTMLObjectElement extends HTMLElement
 }
 swdc(HTMLObjectElement);
 
+/* Which element is at this point? edbrowse has no layout, and cannot say.
+The one thing it knows is the element that the user last activated,
+so that is the answer, if there is one, else the body, which covers the page. */
+function elementsFromPoint(x, y)
+{
+    const a = [];
+    if (!(x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight))
+        return a;
+    let t = this.eb$pointed;
+    if (!t || !t.isConnected) t = this.nodeType == 9 ? this.body : null;
+    for (; t && t.nodeType == 1 && !t.eb$shadowNode; t = t.parentNode)
+        a.push(t);
+    return a;
+}
+function elementFromPoint(x, y)
+{
+    const a = elementsFromPoint.call(this, x, y);
+    return a.length ? a[0] : null;
+}
+Document.prototype.elementFromPoint = elementFromPoint;
+Document.prototype.elementsFromPoint = elementsFromPoint;
+
 class ShadowRoot extends HTMLElement
 {
     constructor() { super(); this.styleSheets = []; }
     static {
         const tp = this.prototype;
         tp.getElementById = mw$.getElementById
+        tp.elementFromPoint = elementFromPoint;
+        tp.elementsFromPoint = elementsFromPoint;
     }
     get host() { return this.eb$shadowNode; }
 
@@ -4782,9 +4958,33 @@ insertRule(r, idx)
 {
     let list = this.cssRules;
     (typeof idx == "number" && idx >= 0 && idx <= list.length || (idx = 0));
-    if (idx == list.length) list.push(r);
-    else list.splice(idx, 0, r);
+    if(typeof r != "string") {
+        throw new DOMException("Failed to parse css rule of type '" + typeof r + "'.", "SyntaxError");
+    }
+// oversimplistic syntax check, not a full parse of the rule.
+// Has to start with a reasonable character, have an open brace,
+// possibly stuff inside, then an optional close brace.
+    if(!/^\s*[a-zA-Z#.:\[][^{}]*{[^{}]*}?\s*$/.test(r)) {
+        throw new DOMException("Failed to parse css rule '" + r + "'.", "SyntaxError");
+    }
+    const z = new CSSRule;
+    z.cssText = r;
+    if (idx == list.length) list.push(z);
+    else list.splice(idx, 0, z);
+    mw$.cssGather_r(this);
+    return idx;
 }
+
+deleteRule(idx)
+{
+    const list = this.cssRules;
+    idx = (idx === undefined ? 0 : idx >>> 0);
+    if (idx >= list.length) throw new DOMException("no rule at index " + idx, "IndexSizeError");
+    list.splice(idx, 1);
+    mw$.cssGather_r(this);
+}
+
+removeRule(idx) { this.deleteRule(idx); }
 
 addRule(sel, r, idx)
 {
@@ -5365,7 +5565,10 @@ class Event
         if (typeof etype === "string")
             odp(this, "type", {value: etype, enumerable: true});
 
-        setEventOptions(this, options, {bubbles: true, cancelable: true});
+        setEventOptions(this, options, {bubbles: true, cancelable: true,
+            composed: false});
+        // Only an event that edbrowse makes, from the user's action, is trusted.
+        this.isTrusted = false;
         // in the edbrowse world, we have to say yes to capture,
         // just as we have to say yes to bubble.
         odp(this, "eb$captures", {value: true, writable: true});
@@ -5376,11 +5579,25 @@ class Event
         this.target = null;
         this.eventPhase = 0;
         odp(this, "eb$dispatched", {value: false, writable: true});
+        odp(this, "eb$path", {value: null, writable: true});
         odp(this, "stop$propagating", {value: false, writable: true});
         odp(this, "stop$propagating$immediate", {value: false, writable: true});
     }
 
+    get srcElement() { return this.target; }
     preventDefault() { if(this.cancelable) this.defaultPrevented = true; }
+    // the nodes this event passes through, target first
+    composedPath()
+    {
+        const p = this.eb$path;
+        if (!p) return [];
+        // A closed shadow tree is hidden from the listeners outside of it.
+        const at = p.indexOf(this.currentTarget);
+        let start = 0;
+        for (let i = 0; i < at; ++i)
+            if (p[i].eb$shadowNode && p[i].mode == "closed") start = i + 1;
+        return p.slice(start);
+    }
     stopPropagation() { this.stop$propagating = true; }
     stopImmediatePropagation() { this.stop$propagating$immediate = true; }
 
@@ -5424,28 +5641,169 @@ class HashChangeEvent extends Event
 }
 swdc(HashChangeEvent);
 
-class MouseEvent extends Event
+class UIEvent extends Event
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        setEventOptions(this, options, {detail: 0});
+        this.view = options && options.view ? options.view : null;
+    }
+}
+swdc(UIEvent);
+
+class MouseEvent extends UIEvent
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        // These are the defaults in the standard. A click that edbrowse
+        // makes has no position, like a click from the keyboard.
+        setEventOptions(this, options, {
+            altKey: false,
+            ctrlKey: false,
+            shiftKey: false,
+            metaKey: false,
+            screenX: 0, screenY: 0,
+            clientX: 0, clientY: 0,
+            movementX: 0, movementY: 0,
+            button: 0, buttons: 0,
+            relatedTarget: null
+        });
+    }
+
+    get pageX() { return this.clientX; }
+    get pageY() { return this.clientY; }
+    get x() { return this.clientX; }
+    get y() { return this.clientY; }
+    get offsetX() { return 0; }
+    get offsetY() { return 0; }
+    get layerX() { return 0; }
+    get layerY() { return 0; }
+    get which() { return this.button + 1; }
+    getModifierState(k)
+    {
+        return !!({Alt: this.altKey, Control: this.ctrlKey,
+            Shift: this.shiftKey, Meta: this.metaKey})[k];
+    }
+    initMouseEvent(...args) { this.initEvent(...args); }
+}
+swdc(MouseEvent);
+
+class PointerEvent extends MouseEvent
 {
     constructor(etype, options)
     {
         super(etype, options);
         setEventOptions(this, options, {
-            altKey: false,
-            ctrlKey: false,
-            shiftKey: false,
-            metaKey: false
+            pointerId: 0,
+            width: 1, height: 1,
+            pressure: 0, tangentialPressure: 0,
+            tiltX: 0, tiltY: 0, twist: 0,
+            altitudeAngle: Math.PI / 2, azimuthAngle: 0,
+            pointerType: "",
+            isPrimary: false
         });
     }
 
-    initMouseEvent(...args) { this.initEvent(...args); }
+    getCoalescedEvents() { return []; }
+    getPredictedEvents() { return []; }
 }
-swdc(MouseEvent);
+swdc(PointerEvent);
 
-class KeyboardEvent extends Event
+class KeyboardEvent extends UIEvent
 {
-    constructor(t,o) { super(t,o); }
+    constructor(etype, options)
+    {
+        super(etype, options);
+        setEventOptions(this, options, {
+            key: "", code: "",
+            location: 0,
+            repeat: false, isComposing: false,
+            altKey: false, ctrlKey: false, shiftKey: false, metaKey: false,
+            keyCode: 0, charCode: 0, which: 0
+        });
+    }
+    getModifierState(k)
+    {
+        return !!({Alt: this.altKey, Control: this.ctrlKey,
+            Shift: this.shiftKey, Meta: this.metaKey})[k];
+    }
 }
 swdc(KeyboardEvent);
+
+class FocusEvent extends UIEvent
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        this.relatedTarget = options && options.relatedTarget ? options.relatedTarget : null;
+    }
+}
+swdc(FocusEvent);
+
+class InputEvent extends UIEvent
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        setEventOptions(this, options, {inputType: "", isComposing: false});
+        this.data = options && typeof options.data == "string" ? options.data : null;
+    }
+}
+swdc(InputEvent);
+
+class WheelEvent extends MouseEvent
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        setEventOptions(this, options, {
+            deltaX: 0, deltaY: 0, deltaZ: 0, deltaMode: 0
+        });
+    }
+}
+swdc(WheelEvent);
+
+class MessageEvent extends Event
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        const o = options || {};
+        this.data = "data" in o ? o.data : null;
+        this.origin = "origin" in o ? String(o.origin) : "";
+        this.lastEventId = "lastEventId" in o ? String(o.lastEventId) : "";
+        this.source = o.source || null;
+        this.ports = o.ports || [];
+    }
+}
+swdc(MessageEvent);
+
+class ErrorEvent extends Event
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        setEventOptions(this, options, {
+            message: "", filename: "", lineno: 0, colno: 0
+        });
+        this.error = options ? options.error : undefined;
+    }
+}
+swdc(ErrorEvent);
+
+class ProgressEvent extends Event
+{
+    constructor(etype, options)
+    {
+        super(etype, options);
+        setEventOptions(this, options, {
+            lengthComputable: false, loaded: 0, total: 0
+        });
+    }
+}
+swdc(ProgressEvent);
 
 class PromiseRejectionEvent extends Event
 {
@@ -5569,6 +5927,7 @@ swc(Headers);
 class FetchHelper
 {
     #body = null;
+    #stream = null;
     #consumed()
     {
         if (!this.#body) return;
@@ -5586,8 +5945,59 @@ class FetchHelper
         });
     }
 
+    // read the stream that is our body, down to the end
+    #drain()
+    {
+        const reader = this.#body.getReader(), chunks = [];
+        let length = 0;
+        const step = () => reader.read().then(({value, done}) => {
+            if (!done) {
+                if (!ArrayBuffer.isView(value))
+                    throw new TypeError("body chunk is not a Uint8Array");
+                chunks.push(value);
+                length += value.byteLength;
+                return step();
+            }
+            const all = new Uint8Array(length);
+            let at = 0;
+            for (const c of chunks) {
+                all.set(new Uint8Array(c.buffer, c.byteOffset, c.byteLength), at);
+                at += c.byteLength;
+            }
+            return all;
+        });
+        return step();
+    }
+
+    // the body as a stream of bytes; nothing is read until the first pull
+    get body()
+    {
+        const b = this.#body, me = this;
+        if (b === null || b instanceof ReadableStream) return b;
+        return this.#stream ??= new ReadableStream({
+            type: "bytes",
+            pull(c) {
+                me.bodyUsed = true;
+                let p;
+                if (typeof b == "string")
+                    p = Promise.resolve(Uint8Array.from(new TextEncoder().encode(b)));
+                else if (b instanceof ArrayBuffer)
+                    p = Promise.resolve(new Uint8Array(b));
+                else if (b instanceof Blob)
+                    p = b.arrayBuffer().then((a) => new Uint8Array(a));
+                else
+                    throw new TypeError("could not read FormData body as a stream");
+                return p.then((u) => {
+                    if (u.length) c.enqueue(u);
+                    c.close();
+                });
+            }
+        });
+    }
+
     constructor(body=null, options)
     {
+        this.bodyUsed = false;
         this.headers = new Headers(options.headers);
         if (
             typeof body === "string" ||
@@ -5603,6 +6013,11 @@ class FetchHelper
             );
         else if (body instanceof ArrayBuffer)
             this.#body = body.slice(0);
+        else if (body instanceof ReadableStream) {
+            if (body.locked)
+                throw new TypeError("the body stream is locked");
+            this.#body = body;
+        }
         else if(body)
             this.#body = body.toString();
 
@@ -5624,6 +6039,9 @@ class FetchHelper
         if (rejected)
             return rejected;
 
+        if (this.#body instanceof ReadableStream)
+            return this.#drain().then((u) => new Blob([u]));
+
         if (this.#body instanceof Blob)
             return Promise.resolve(this.#body);
 
@@ -5639,17 +6057,26 @@ class FetchHelper
         if (rejected)
             return rejected;
 
+        if (this.#body instanceof ReadableStream)
+            return this.#drain().then((u) => u.buffer);
+
         if (this.#body instanceof ArrayBuffer)
             return Promise.resolve(this.#body);
 
         if (this.#body instanceof FormData)
             throw new Error('could not read FormData body as ArrayBuffer')
 
-        const reader = new FileReader();
-        const promise = this.#fileReaderReady(reader);
-        reader.readAsArrayBuffer(new Blob([this.#body]));
-        return promise;
+        if (this.#body instanceof Blob)
+            return this.#body.arrayBuffer();
+
+        // The encoder hands back an array of the master window, perhaps
+        // a view of a larger buffer; copy it to an array of this window.
+        return Promise.resolve(
+            Uint8Array.from(new TextEncoder().encode(this.#body ?? "")).buffer
+        );
     }
+
+    bytes() { return this.arrayBuffer().then((a) => new Uint8Array(a)); }
 
     text()
     {
@@ -5660,6 +6087,8 @@ class FetchHelper
         if (this.#body instanceof FormData)
             throw new Error('could not read FormData body as text')
 
+        if (this.#body instanceof ReadableStream)
+            return this.#drain().then((u) => new TextDecoder().decode(u));
 
         if (this.#body instanceof Blob) {
             const reader = new FileReader();
@@ -5671,15 +6100,9 @@ class FetchHelper
         }
 
         if (this.#body instanceof ArrayBuffer)
-        {
-            const view = new Uint8Array(buf);
-            const chars = new Array(view.length);
-            for (let i = 0; i < view.length; ++i)
-                chars[i] = String.fromCharCode(view[i]);
-            return Promise.resolve(chars.join(''));
-        }
+            return Promise.resolve(new TextDecoder().decode(this.#body));
 
-        return Promise.resolve(this.#body);
+        return Promise.resolve(this.#body ?? "");
     }
 
     formData()
@@ -5715,6 +6138,9 @@ class FetchHelper
         if (prop_set.has("body")) {
             prop_set.delete("body");
             opts.body = this.#body;
+            // a stream has but one reader, so split it
+            if (opts.body instanceof ReadableStream)
+                [this.#body, opts.body] = opts.body.tee();
             this.bodyUsed = true; // we've read the body so should we set this?
         }
         prop_set.add("headers");
@@ -5722,7 +6148,13 @@ class FetchHelper
         return opts;
     }
 
-    clone(...args) { return new this.constructor(...args); }
+    // the copy has the same body, and the original can still be read
+    clone(...args)
+    {
+        const copy = new this.constructor(...args);
+        this.bodyUsed = false;
+        return copy;
+    }
 }
 scts(FetchHelper);
 
@@ -5814,6 +6246,7 @@ class Response extends FetchHelper
     }
 
     clone() {
+        if (this.bodyUsed) throw new TypeError("Already read");
         const opts = this[Symbol.for("FetchHelper.make$options")](true);
         return super.clone(opts.body, opts);
     }
@@ -5877,6 +6310,7 @@ class XMLHttpRequest extends EventTarget
     {
         if (user || password) alert3("xml user and password ignored");
         this.readyState$2 = 1;
+        this.aborted = false;
         this.async = (async === false)? false: true;
         this.method = method || "GET";
         alert3("xhr " + (this.async ? "async " : "") + "open " + this.method + " " + url);
@@ -6027,14 +6461,66 @@ class XMLHttpRequest extends EventTarget
         if (typeof data != "string")
             alert3(`payload data has improper type ${typeof data}`);
 
+        // A data: url holds its own response; nothing goes to the network.
+        // URL.createObjectURL() makes such a url, so this covers blobs too.
+        const dm = urlcopy.match(/^data:([^,]*),(.*)$/is);
+        if (dm) {
+            let entire = "0\r\n\r\n0\r\n\r\n\r\n\r\n";
+            try {
+                let type = dm[1], body = decodeURIComponent(dm[2].replace(/#.*/s, ""));
+                if (type.match(/;\s*base64$/i)) {
+                    type = type.replace(/;\s*base64$/i, "");
+                    body = new TextDecoder().decode(
+                        Uint8Array.fromBase64(body.replace(/\s/g, "")));
+                }
+                type ||= "text/plain;charset=US-ASCII";
+                entire = `1\r\n\r\n200\r\n\r\n${urlcopy}\r\n\r\nContent-Type: ${type}\r\n\r\n${body}`;
+            } catch(e) {
+                alert3("bad data url " + e);
+            }
+            if (!this.async) {
+                this.$entire = entire;
+                this.parseResponse();
+                return;
+            }
+            this.$entire = "async";
+            setTimeout(() => {
+                if (this.aborted) return;
+                this.$entire = entire;
+                this.parseResponse();
+            }, 0);
+            return;
+        }
+
         this.$entire = eb$fetchHTTP.call(
             this, urlcopy, this.method, headerstring, data, pd);
         if (this.$entire != "async") this.parseResponse();
     }
 
+    // The fetch in the background cannot be stopped, so it runs on,
+    // and what it brings back is ignored.
+    abort()
+    {
+        const inflight = this.$entire === "async" && !this.aborted;
+        this.aborted = true;
+        this.status = 0;
+        this.statusText = "";
+        if (inflight) {
+            this.readyState$2 = 4;
+            for (const t of ["readystatechange", "abort", "loadend"]) {
+                const e = new Event;
+                e.initEvent(t, true, true);
+                this.dispatchEvent(e);
+            }
+        }
+        // opened and not yet sent stays opened
+        if (this.readyState$2 == 4) this.readyState$2 = 0;
+    }
+
     // parse the returned data
     parseResponse()
     {
+        if (this.aborted) return;
         // $entire holds success, http code, url, headers and body,
         // separated by blank lines; see nat_fetchHTTP and httpConnectBack3.
         // Cut off the four leading fields one by one, and keep the rest as
@@ -6156,13 +6642,34 @@ cause <input> starts out empty.
 }
 swdc(Validity);
 
-// Not quite right, still missing, at a minimum, whenDefined and upgrade
 class CustomElementRegistry
 {
     constructor()
     {
         Object.defineProperty(this, "map", {value: new Map});
+        // promises from whenDefined(), for names not yet defined
+        Object.defineProperty(this, "waiting", {value: new Map});
     }
+
+    // A promise for the class of this name, once it is defined.
+    whenDefined(name)
+    {
+        if (typeof name != "string" || !name.match(/.-./))
+            return Promise.reject(new DOMException(`name ${name} is invalid`, "SyntaxError"));
+        const o = this.map.get(name);
+        if (o) return Promise.resolve(o.construct);
+        let w = this.waiting.get(name);
+        if (!w) {
+            w = {};
+            w.promise = new Promise((resolve) => { w.resolve = resolve; });
+            this.waiting.set(name, w);
+        }
+        return w.promise;
+    }
+
+    // We customize tags when they are created, and define() goes back
+    // for those already in the document, so there is nothing left to do here.
+    upgrade(root) { }
 
     define(name, ctor, options)
     {
@@ -6196,6 +6703,11 @@ class CustomElementRegistry
             ++cnt;
         }
         if (cnt) alert3(`${cnt} ${name} tags already exist; these have been customized retroactively`);
+        const w = this.waiting.get(name);
+        if (w) {
+            this.waiting.delete(name);
+            w.resolve(ctor);
+        }
     }
 
     get(name)
@@ -6260,7 +6772,7 @@ swp("removeEventListener", mw$.removeEventListener.bind(window))
 // importNode is the same as cloneNode, except it is copying a tree
 // of objects from another context into the current context.
 // Set the second parameter to true to indicate this.
-sdp("importNode", function(start,deep) {
+sdpc("importNode", function(start,deep) {
     return mw$.cloneNodeHelper(start,deep, 1);
 })
 
@@ -6268,8 +6780,19 @@ sdp("importNode", function(start,deep) {
 sdp("nodeContains", mw$.nodeContains)
 sdpc("createNodeIterator", mw$.createNodeIterator)
 sdpc("createTreeWalker", mw$.createTreeWalker)
+// a loose attribute, to be given a value and handed to setAttributeNode
+sdpc("createAttribute", function(name) {
+    name = "" + name;
+    if(!name || name.match(/[\s\/>=]/))
+        throw new DOMException(`'${name}' is not a valid attribute name.`, "InvalidCharacterError");
+    const a = new Attr;
+    a.name = this.eb$xml ? name : name.toLowerCase();
+    a.value = "";
+    a.specified = true;
+    return a;
+})
 sdpc("eb$xml", false)
-sdp("close", eb$voidfunction)
+sdpc("close", eb$voidfunction)
 sdpc("write", eb$write)
 sdpc("writeln", eb$writeln)
 sdpc("hasFocus", eb$hasFocus)
@@ -6322,13 +6845,17 @@ if(k === step$go||typeof step$exp==='string'&&eval(step$exp)) trip = true;
 return trip ? 2 : step$l;
 }
 
-sdp("open", function() { return this })
+sdpc("open", function() { return this })
 
 /* Some visual attributes of the window.
  * These are simulations as edbrowse has no screen.
  * Better to have something than nothing at all. */
 swp("height", 768)
 swp("width", 1024)
+swpv("innerHeight", 768)
+swpv("innerWidth", 1024)
+swpv("outerHeight", 768)
+swpv("outerWidth", 1024)
 swpv("pageXOffset", 0)
 swpv("scrollX", 0)
 swpv("pageYOffset", 0)
@@ -6346,7 +6873,7 @@ swpv("personalbar", mw$.generalbar)
 swp("resizable", true)
 swp("directories", false)
 if(window == top) {
-swpv("name", "unspecifiedFrame")
+swpvc("name", "unspecifiedFrame")
 } else {
 odp(window, "name", {get:function(){return frameElement.name}});
 // there is no setter here, should there be? Can we set name to something?
@@ -6367,14 +6894,292 @@ height: 768, width: 1024,
 availHeight: 768, availWidth: 1024, availTop: 0, availLeft: 0,
 colorDepth: 24})
 
-swp("console", {
-debug: function(obj) { mw$.logtime(3, "debug", obj)},
-log: function(obj) { mw$.logtime(3, "log", obj)},
-info: function(obj) { mw$.logtime(3, "info", obj)},
-warn: function(obj) { mw$.logtime(3, "warn", obj)},
-error: function(obj) { mw$.logtime(3, "error", obj)},
+// DOMPoint and DOMMatrix, the 4x4 matrix of a css transform.
+// We draw nothing, but scripts do this arithmetic and expect right answers.
+;(function() {
+const K = ["m11", "m12", "m13", "m14", "m21", "m22", "m23", "m24",
+"m31", "m32", "m33", "m34", "m41", "m42", "m43", "m44"];
+const ID = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+const num = (x, d) => x === undefined ? d : +x;
+
+class DOMPointReadOnly {
+    constructor(x, y, z, w) { this.x = num(x, 0); this.y = num(y, 0); this.z = num(z, 0); this.w = num(w, 1); }
+    static fromPoint(p) { p = p || {}; return new this(p.x, p.y, p.z, p.w); }
+    matrixTransform(m) { return DOMMatrixReadOnly.fromMatrix(m).transformPoint(this); }
+    toJSON() { return {x: this.x, y: this.y, z: this.z, w: this.w}; }
+}
+class DOMPoint extends DOMPointReadOnly { }
+
+// a transform list such as translate(10px, 20px) rotate(30deg)
+function parse(text) {
+    let m = new DOMMatrix;
+    text = text.trim();
+    if (text == "" || text == "none") return m;
+    const re = /\s*([a-zA-Z0-9]+)\s*\(([^)]*)\)\s*/y;
+    let t, found = false;
+    while ((t = re.exec(text))) {
+        found = true;
+        const raw = t[2].split(",").map((x) => x.trim());
+        const v = raw.map((x) => parseFloat(x));
+        if (v.some(isNaN)) throw new DOMException("Failed to parse '" + text + "'.", "SyntaxError");
+        const deg = (i) => {
+            const x = raw[i];
+            if (/grad$/.test(x)) return v[i] * 0.9;
+            if (/rad$/.test(x)) return v[i] * 180 / Math.PI;
+            if (/turn$/.test(x)) return v[i] * 360;
+            return v[i];
+        };
+        switch (t[1]) {
+        case "matrix":
+            if (v.length != 6) throw new DOMException("Failed to parse '" + text + "'.", "SyntaxError");
+            m.multiplySelf(new DOMMatrix(v)); break;
+        case "matrix3d":
+            if (v.length != 16) throw new DOMException("Failed to parse '" + text + "'.", "SyntaxError");
+            m.multiplySelf(new DOMMatrix(v)); break;
+        case "translate": m.translateSelf(v[0], num(v[1], 0)); break;
+        case "translateX": m.translateSelf(v[0], 0); break;
+        case "translateY": m.translateSelf(0, v[0]); break;
+        case "translateZ": m.translateSelf(0, 0, v[0]); break;
+        case "translate3d": m.translateSelf(v[0], v[1], v[2]); break;
+        case "scale": m.scaleSelf(v[0], num(v[1], v[0])); break;
+        case "scaleX": m.scaleSelf(v[0], 1); break;
+        case "scaleY": m.scaleSelf(1, v[0]); break;
+        case "scaleZ": m.scaleSelf(1, 1, v[0]); break;
+        case "scale3d": m.scaleSelf(v[0], v[1], v[2]); break;
+        case "rotate": case "rotateZ": m.rotateSelf(0, 0, deg(0)); break;
+        case "rotateX": m.rotateSelf(deg(0), 0, 0); break;
+        case "rotateY": m.rotateSelf(0, deg(0), 0); break;
+        case "skewX": m.skewXSelf(deg(0)); break;
+        case "skewY": m.skewYSelf(deg(0)); break;
+        default: throw new DOMException("Failed to parse '" + text + "'.", "SyntaxError");
+        }
+        if (re.lastIndex == text.length) return m;
+    }
+    throw new DOMException("Failed to parse '" + text + "'.", "SyntaxError");
+}
+
+class DOMMatrixReadOnly {
+    #two = true;
+    constructor(init) {
+        let v = ID;
+        if (typeof init == "string") {
+            const m = parse(init);
+            v = K.map((k) => m[k]);
+            this.#two = m.is2D;
+        } else if (init !== undefined) {
+            v = Array.from(init, Number);
+            if (v.length == 6) v = [v[0],v[1],0,0, v[2],v[3],0,0, 0,0,1,0, v[4],v[5],0,1];
+            else if (v.length == 16) this.#two = false;
+            else throw new TypeError("The sequence must contain 6 elements for a 2D matrix or 16 elements for a 3D matrix.");
+        }
+        for (let i = 0; i < 16; ++i) this[K[i]] = v[i];
+    }
+    static fromMatrix(o) {
+        o = o || {};
+        if (o instanceof DOMMatrixReadOnly) {
+            const m = new this(K.map((k) => o[k]));
+            m.#two = o.#two;
+            return m;
+        }
+        const g = (k, alt, d) => o[k] !== undefined ? +o[k] : o[alt] !== undefined ? +o[alt] : d;
+        const v = [g("m11","a",1), g("m12","b",0), num(o.m13,0), num(o.m14,0),
+        g("m21","c",0), g("m22","d",1), num(o.m23,0), num(o.m24,0),
+        num(o.m31,0), num(o.m32,0), num(o.m33,1), num(o.m34,0),
+        g("m41","e",0), g("m42","f",0), num(o.m43,0), num(o.m44,1)];
+        const m = new this(v);
+        m.#two = o.is2D !== undefined ? !!o.is2D : m.#flat();
+        return m;
+    }
+    static fromFloat32Array(a) { return new this(a); }
+    static fromFloat64Array(a) { return new this(a); }
+    #flat() {
+        return !this.m13 && !this.m14 && !this.m23 && !this.m24 && !this.m31 &&
+        !this.m32 && !this.m34 && !this.m43 && this.m33 == 1 && this.m44 == 1;
+    }
+    get is2D() { return this.#two && this.#flat(); }
+    get isIdentity() { return K.every((k, i) => this[k] == ID[i]); }
+    get a() { return this.m11; } set a(x) { this.m11 = x; }
+    get b() { return this.m12; } set b(x) { this.m12 = x; }
+    get c() { return this.m21; } set c(x) { this.m21 = x; }
+    get d() { return this.m22; } set d(x) { this.m22 = x; }
+    get e() { return this.m41; } set e(x) { this.m41 = x; }
+    get f() { return this.m42; } set f(x) { this.m42 = x; }
+
+    // this = left x right, both given as the 16 values; two says if the result can be 2D
+    static #set(m, l, r, two) {
+        for (let c = 0; c < 4; ++c) for (let row = 0; row < 4; ++row) {
+            let x = 0;
+            for (let k = 0; k < 4; ++k) x += l[k * 4 + row] * r[c * 4 + k];
+            m[K[c * 4 + row]] = x;
+        }
+        m.#two = two;
+        return m;
+    }
+    #v() { return K.map((k) => this[k]); }
+    // post multiply by the 16 values r
+    #post(r, flat) { return DOMMatrixReadOnly.#set(this, this.#v(), r, this.#two && flat); }
+
+    multiplySelf(o) {
+        o = o instanceof DOMMatrixReadOnly ? o : DOMMatrix.fromMatrix(o);
+        return DOMMatrixReadOnly.#set(this, this.#v(), o.#v(), this.#two && o.#two);
+    }
+    preMultiplySelf(o) {
+        o = o instanceof DOMMatrixReadOnly ? o : DOMMatrix.fromMatrix(o);
+        return DOMMatrixReadOnly.#set(this, o.#v(), this.#v(), this.#two && o.#two);
+    }
+    translateSelf(x, y, z) {
+        x = num(x, 0), y = num(y, 0), z = num(z, 0);
+        return this.#post([1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1], !z);
+    }
+    scaleSelf(sx, sy, sz, ox, oy, oz) {
+        sx = num(sx, 1), sy = num(sy, sx), sz = num(sz, 1);
+        ox = num(ox, 0), oy = num(oy, 0), oz = num(oz, 0);
+        this.translateSelf(ox, oy, oz);
+        this.#post([sx,0,0,0, 0,sy,0,0, 0,0,sz,0, 0,0,0,1], sz == 1);
+        return this.translateSelf(-ox, -oy, -oz);
+    }
+    scale3dSelf(s, ox, oy, oz) { s = num(s, 1); return this.scaleSelf(s, s, s, ox, oy, oz); }
+    rotateSelf(rx, ry, rz) {
+        rx = num(rx, 0);
+        if (ry === undefined && rz === undefined) rz = rx, rx = 0, ry = 0;
+        ry = num(ry, 0), rz = num(rz, 0);
+        const t = (d) => { const a = d * Math.PI / 180; return [Math.cos(a), Math.sin(a)]; };
+        let [c, s] = t(rz);
+        if (rz) this.#post([c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1], true);
+        [c, s] = t(ry);
+        if (ry) this.#post([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1], false);
+        [c, s] = t(rx);
+        if (rx) this.#post([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1], false);
+        return this;
+    }
+    rotateFromVectorSelf(x, y) {
+        x = num(x, 0), y = num(y, 0);
+        return x || y ? this.rotateSelf(Math.atan2(y, x) * 180 / Math.PI) : this;
+    }
+    skewXSelf(d) { return this.#post([1,0,0,0, Math.tan(num(d, 0) * Math.PI / 180),1,0,0, 0,0,1,0, 0,0,0,1], true); }
+    skewYSelf(d) { return this.#post([1,Math.tan(num(d, 0) * Math.PI / 180),0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1], true); }
+    invertSelf() {
+        const m = this.#v(), inv = new Array(16);
+        // cofactors of a 4x4, the long way
+        inv[0] = m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
+        inv[4] = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] - m[8]*m[7]*m[14] - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];
+        inv[8] = m[4]*m[9]*m[15] - m[4]*m[11]*m[13] - m[8]*m[5]*m[15] + m[8]*m[7]*m[13] + m[12]*m[5]*m[11] - m[12]*m[7]*m[9];
+        inv[12] = -m[4]*m[9]*m[14] + m[4]*m[10]*m[13] + m[8]*m[5]*m[14] - m[8]*m[6]*m[13] - m[12]*m[5]*m[10] + m[12]*m[6]*m[9];
+        inv[1] = -m[1]*m[10]*m[15] + m[1]*m[11]*m[14] + m[9]*m[2]*m[15] - m[9]*m[3]*m[14] - m[13]*m[2]*m[11] + m[13]*m[3]*m[10];
+        inv[5] = m[0]*m[10]*m[15] - m[0]*m[11]*m[14] - m[8]*m[2]*m[15] + m[8]*m[3]*m[14] + m[12]*m[2]*m[11] - m[12]*m[3]*m[10];
+        inv[9] = -m[0]*m[9]*m[15] + m[0]*m[11]*m[13] + m[8]*m[1]*m[15] - m[8]*m[3]*m[13] - m[12]*m[1]*m[11] + m[12]*m[3]*m[9];
+        inv[13] = m[0]*m[9]*m[14] - m[0]*m[10]*m[13] - m[8]*m[1]*m[14] + m[8]*m[2]*m[13] + m[12]*m[1]*m[10] - m[12]*m[2]*m[9];
+        inv[2] = m[1]*m[6]*m[15] - m[1]*m[7]*m[14] - m[5]*m[2]*m[15] + m[5]*m[3]*m[14] + m[13]*m[2]*m[7] - m[13]*m[3]*m[6];
+        inv[6] = -m[0]*m[6]*m[15] + m[0]*m[7]*m[14] + m[4]*m[2]*m[15] - m[4]*m[3]*m[14] - m[12]*m[2]*m[7] + m[12]*m[3]*m[6];
+        inv[10] = m[0]*m[5]*m[15] - m[0]*m[7]*m[13] - m[4]*m[1]*m[15] + m[4]*m[3]*m[13] + m[12]*m[1]*m[7] - m[12]*m[3]*m[5];
+        inv[14] = -m[0]*m[5]*m[14] + m[0]*m[6]*m[13] + m[4]*m[1]*m[14] - m[4]*m[2]*m[13] - m[12]*m[1]*m[6] + m[12]*m[2]*m[5];
+        inv[3] = -m[1]*m[6]*m[11] + m[1]*m[7]*m[10] + m[5]*m[2]*m[11] - m[5]*m[3]*m[10] - m[9]*m[2]*m[7] + m[9]*m[3]*m[6];
+        inv[7] = m[0]*m[6]*m[11] - m[0]*m[7]*m[10] - m[4]*m[2]*m[11] + m[4]*m[3]*m[10] + m[8]*m[2]*m[7] - m[8]*m[3]*m[6];
+        inv[11] = -m[0]*m[5]*m[11] + m[0]*m[7]*m[9] + m[4]*m[1]*m[11] - m[4]*m[3]*m[9] - m[8]*m[1]*m[7] + m[8]*m[3]*m[5];
+        inv[15] = m[0]*m[5]*m[10] - m[0]*m[6]*m[9] - m[4]*m[1]*m[10] + m[4]*m[2]*m[9] + m[8]*m[1]*m[6] - m[8]*m[2]*m[5];
+        const det = m[0]*inv[0] + m[1]*inv[4] + m[2]*inv[8] + m[3]*inv[12];
+        if (!det) {
+            // no inverse: everything is NaN, and it is not 2D any more
+            for (const k of K) this[k] = NaN;
+            this.#two = false;
+            return this;
+        }
+        for (let i = 0; i < 16; ++i) this[K[i]] = inv[i] / det;
+        return this;
+    }
+    setMatrixValue(text) {
+        const m = parse("" + text);
+        for (const k of K) this[k] = m[k];
+        this.#two = m.is2D;
+        return this;
+    }
+
+    #copy() { return DOMMatrix.fromMatrix(this); }
+    multiply(o) { return this.#copy().multiplySelf(o); }
+    translate(x, y, z) { return this.#copy().translateSelf(x, y, z); }
+    scale(sx, sy, sz, ox, oy, oz) { return this.#copy().scaleSelf(sx, sy, sz, ox, oy, oz); }
+    scale3d(s, ox, oy, oz) { return this.#copy().scale3dSelf(s, ox, oy, oz); }
+    scaleNonUniform(sx, sy) { return this.#copy().scaleSelf(sx, num(sy, 1)); }
+    rotate(rx, ry, rz) { return this.#copy().rotateSelf(rx, ry, rz); }
+    rotateFromVector(x, y) { return this.#copy().rotateFromVectorSelf(x, y); }
+    skewX(d) { return this.#copy().skewXSelf(d); }
+    skewY(d) { return this.#copy().skewYSelf(d); }
+    inverse() { return this.#copy().invertSelf(); }
+    flipX() { return this.#copy().#post([-1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1], true); }
+    flipY() { return this.#copy().#post([1,0,0,0, 0,-1,0,0, 0,0,1,0, 0,0,0,1], true); }
+    transformPoint(p) {
+        p = DOMPoint.fromPoint(p);
+        const {x, y, z, w} = p;
+        return new DOMPoint(
+        this.m11 * x + this.m21 * y + this.m31 * z + this.m41 * w,
+        this.m12 * x + this.m22 * y + this.m32 * z + this.m42 * w,
+        this.m13 * x + this.m23 * y + this.m33 * z + this.m43 * w,
+        this.m14 * x + this.m24 * y + this.m34 * z + this.m44 * w);
+    }
+    toFloat32Array() { return new Float32Array(this.#v()); }
+    toFloat64Array() { return new Float64Array(this.#v()); }
+    toJSON() {
+        const o = {a: this.a, b: this.b, c: this.c, d: this.d, e: this.e, f: this.f};
+        for (const k of K) o[k] = this[k];
+        o.is2D = this.is2D; o.isIdentity = this.isIdentity;
+        return o;
+    }
+    toString() {
+        const v = this.#v();
+        if (v.some((x) => !isFinite(x))) throw new DOMException("DOMMatrix cannot be serialized with NaN or Infinity values.", "InvalidStateError");
+        if (this.is2D) return "matrix(" + [this.a, this.b, this.c, this.d, this.e, this.f].join(", ") + ")";
+        return "matrix3d(" + v.join(", ") + ")";
+    }
+}
+class DOMMatrix extends DOMMatrixReadOnly { }
+// the read-only class keeps the methods that return a new matrix
+for (const k of ["multiplySelf", "preMultiplySelf", "translateSelf", "scaleSelf",
+"scale3dSelf", "rotateSelf", "rotateFromVectorSelf", "skewXSelf", "skewYSelf",
+"invertSelf", "setMatrixValue"]) {
+    odp(DOMMatrix.prototype, k, {value: DOMMatrixReadOnly.prototype[k], writable: true, configurable: true});
+    delete DOMMatrixReadOnly.prototype[k];
+}
+for (const c of [DOMPointReadOnly, DOMPoint, DOMMatrixReadOnly, DOMMatrix]) {
+    odp(c.prototype, Symbol.toStringTag, {value: c.name, configurable: true});
+    sfts(c);
+    swpc(c.name, c);
+}
+swpc("WebKitCSSMatrix", DOMMatrix);
+})();
+
+// The console. Everything goes to the debug log at level 3.
+// Pages replace console, or wrap its methods, so it is changeable.
+;(function() {
+// all the arguments, not just the first, and an error brings its stack
+const text = (args) => args.map((a) => {
+    try {
+        if(a instanceof Error) return a.stack ? a + "\n" + a.stack : "" + a;
+        return typeof a == "symbol" ? a.toString() : "" + a;
+    } catch(e) { return "[object]"; }
+}).join(" ");
+const put = (level) => function(...args) { mw$.logtime(3, level, text(args)); };
+const label = (l) => l === undefined ? "default" : "" + l;
+const counts = new Map, timers = new Map;
+const c = {
+debug: put("debug"), log: put("log"), info: put("info"),
+warn: put("warn"), error: put("error"),
+dir: put("dir"), dirxml: put("dirxml"), table: put("table"),
+group: put("group"), groupCollapsed: put("group"), groupEnd() { },
+trace(...args) { mw$.logtime(3, "trace", text(args) + "\n" + new Error().stack); },
+assert(ok, ...args) { if(!ok) mw$.logtime(3, "error", "Assertion failed" + (args.length ? ": " + text(args) : "")); },
+count(l) { l = label(l); const n = (counts.get(l) || 0) + 1; counts.set(l, n); mw$.logtime(3, "count", l + ": " + n); },
+countReset(l) { counts.delete(label(l)); },
+time(l) { timers.set(label(l), performance.now()); },
+timeLog(l, ...args) {
+    l = label(l);
+    if(timers.has(l)) mw$.logtime(3, "time", l + ": " + (performance.now() - timers.get(l)) + " ms" + (args.length ? " " + text(args) : ""));
+},
+timeEnd(l) { this.timeLog(l); timers.delete(label(l)); },
+clear() { }, profile() { }, profileEnd() { },
 timeStamp: function(label) { if(label === undefined) label = "x"; return label.toString() + (new Date).getTime(); }
-})
+};
+swpc("console", c);
+})();
 
 swpv("navigator", {})
 navigator.appName = "edbrowse";
@@ -6386,7 +7191,21 @@ navigator.vendor = "Karl Dahlke";
 navigator.javaEnabled = eb$falsefunction;
 navigator.taintEnabled = eb$falsefunction;
 navigator.cookieEnabled = true;
+// language is set at startup by edbrowse, and it is the only one we have
+odp(navigator, "languages", {enumerable: true,
+get() { return Object.freeze([this.language]); }});
 navigator.onLine = true;
+// Post a little data without waiting for the answer. True means it is on its way.
+navigator.sendBeacon = function(url, data) {
+    if(!arguments.length) throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': 1 argument required, but only 0 present.");
+    const u = new URL(url, document.baseURI || location.href);
+    if(u.protocol != "http:" && u.protocol != "https:")
+        throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S).");
+    const init = {method: "POST", credentials: "include", keepalive: true};
+    if(data !== undefined && data !== null) init.body = data;
+    try { fetch(u.href, init).catch(eb$voidfunction); } catch(e) { return false; }
+    return true;
+};
 navigator.mimeTypes = [];
 navigator.plugins = [];
 // the rest of navigator, and of course the plugins,
@@ -6421,7 +7240,725 @@ toString: function() {  return "Sorry, edbrowse does not maintain a browsing his
 })
 
 swp("CSS", mw$.CSS)
-swp("Intl", mw$.Intl)
+/*********************************************************************
+Intl, our own, since quickjs has none.
+Numbers, dates, plural rules, lists and collation, for the languages that
+edbrowse itself speaks: en fr pt pl de ru it es.
+The default locale is navigator.language, which comes from $LANG.
+A page can ask for another locale; if it is not one of ours we fall back
+to the default, as a browser does.
+Dates are gregorian, and digits are latin.
+Not here: RelativeTimeFormat, DisplayNames, Segmenter, Locale.
+This is per window, not in shared.js, so that a page can add to it or
+replace it, and so that the arrays it returns belong to the page.
+*********************************************************************/
+;(function() {
+const sp = (s) => s.split("|");
+const NB = "\u00a0", NN = "\u202f";
+// Patterns: D day, M month number, MMM short name, MMMM name, MMMMn the
+// nominative name where that differs, Y year, W weekday; DD MM YY two digits.
+// cur: where the currency symbol goes. min2: 1234 is not grouped.
+// hh: the hour has two digits on a 24 hour clock.
+const LD = {
+en: {dec: ".", grp: ",", pct: "%", cur: "p", and: ", and ", and2: " and ", or: ", or ", or2: " or ",
+num: "{M}/{D}/{Y}", short: "{M}/{D}/{YY}", med: "{MMM} {D}, {Y}",
+long: "{MMMM} {D}, {Y}", full: "{W}, {MMMM} {D}, {Y}", md: "{MMMM} {D}", my: "{MMMM} {Y}",
+wmd: "{W}, {MMMM} {D}", h12: true, hh: false, join: ", ", at: " at ",
+months: sp("January|February|March|April|May|June|July|August|September|October|November|December"),
+mshort: sp("Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"),
+days: sp("Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday"),
+dshort: sp("Sun|Mon|Tue|Wed|Thu|Fri|Sat")},
+fr: {dec: ",", grp: NN, pct: NB + "%", cur: "s", sym: {USD: "$US", JPY: "JPY"}, and: " et ", and2: " et ", or: " ou ", or2: " ou ",
+num: "{DD}/{MM}/{Y}", short: "{DD}/{MM}/{Y}", med: "{D} {MMM} {Y}",
+long: "{D} {MMMM} {Y}", full: "{W} {D} {MMMM} {Y}", md: "{D} {MMMM}", my: "{MMMM} {Y}",
+wmd: "{W} {D} {MMMM}", h12: false, hh: true, join: " ", join2: ", ", at: " à ",
+months: sp("janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre"),
+mshort: sp("janv.|févr.|mars|avr.|mai|juin|juil.|août|sept.|oct.|nov.|déc."),
+days: sp("dimanche|lundi|mardi|mercredi|jeudi|vendredi|samedi"),
+dshort: sp("dim.|lun.|mar.|mer.|jeu.|ven.|sam.")},
+pt: {dec: ",", grp: ".", pct: "%", cur: "pn", sym: {USD: "US$", JPY: "JP¥"}, and: " e ", and2: " e ", or: " ou ", or2: " ou ",
+num: "{DD}/{MM}/{Y}", short: "{DD}/{MM}/{Y}", med: "{D} de {MMM} de {Y}",
+long: "{D} de {MMMM} de {Y}", full: "{W}, {D} de {MMMM} de {Y}", md: "{D} de {MMMM}", my: "{MMMM} de {Y}",
+wmd: "{W}, {D} de {MMMM}", h12: false, hh: true, join: ", ", at: " às ",
+months: sp("janeiro|fevereiro|março|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro"),
+mshort: sp("jan.|fev.|mar.|abr.|mai.|jun.|jul.|ago.|set.|out.|nov.|dez."),
+days: sp("domingo|segunda-feira|terça-feira|quarta-feira|quinta-feira|sexta-feira|sábado"),
+dshort: sp("dom.|seg.|ter.|qua.|qui.|sex.|sáb.")},
+pl: {dec: ",", grp: NB, pct: "%", cur: "s", min2: true, sym: {USD: "USD", JPY: "JPY"}, and: " i ", and2: " i ", or: " lub ", or2: " lub ",
+num: "{D}.{MM}.{Y}", short: "{D}.{MM}.{Y}", med: "{D} {MMM} {Y}",
+long: "{D} {MMMM} {Y}", full: "{W}, {D} {MMMM} {Y}", md: "{D} {MMMM}", my: "{MMMMn} {Y}",
+wmd: "{W}, {D} {MMMM}", h12: false, hh: true, join: ", ", at: " ",
+months: sp("stycznia|lutego|marca|kwietnia|maja|czerwca|lipca|sierpnia|września|października|listopada|grudnia"),
+mnom: sp("styczeń|luty|marzec|kwiecień|maj|czerwiec|lipiec|sierpień|wrzesień|październik|listopad|grudzień"),
+mshort: sp("sty|lut|mar|kwi|maj|cze|lip|sie|wrz|paź|lis|gru"),
+days: sp("niedziela|poniedziałek|wtorek|środa|czwartek|piątek|sobota"),
+dshort: sp("niedz.|pon.|wt.|śr.|czw.|pt.|sob.")},
+de: {dec: ",", grp: ".", pct: NB + "%", cur: "s", and: " und ", and2: " und ", or: " oder ", or2: " oder ",
+num: "{D}.{M}.{Y}", short: "{DD}.{MM}.{YY}", med: "{DD}.{MM}.{Y}",
+long: "{D}. {MMMM} {Y}", full: "{W}, {D}. {MMMM} {Y}", md: "{D}. {MMMM}", my: "{MMMM} {Y}",
+wmd: "{W}, {D}. {MMMM}", h12: false, hh: true, join: ", ", at: " um ",
+months: sp("Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember"),
+mshort: sp("Jan.|Feb.|März|Apr.|Mai|Juni|Juli|Aug.|Sept.|Okt.|Nov.|Dez."),
+days: sp("Sonntag|Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag"),
+dshort: sp("So|Mo|Di|Mi|Do|Fr|Sa")},
+ru: {dec: ",", grp: NB, pct: NB + "%", cur: "s", and: " и ", and2: " и ", or: " или ", or2: " или ",
+num: "{DD}.{MM}.{Y}", short: "{DD}.{MM}.{Y}", med: "{D} {MMM} {Y}" + " г.",
+long: "{D} {MMMM} {Y}" + " г.", full: "{W}, {D} {MMMM} {Y}" + " г.", md: "{D} {MMMM}", my: "{MMMMn} {Y}" + " г.",
+wmd: "{W}, {D} {MMMM}", h12: false, hh: true, join: ", ", at: " в ",
+months: sp("января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря"),
+mnom: sp("январь|февраль|март|апрель|май|июнь|июль|август|сентябрь|октябрь|ноябрь|декабрь"),
+mshort: sp("янв.|февр.|мар.|апр.|мая|июн.|июл.|авг.|сент.|окт.|нояб.|дек."),
+days: sp("воскресенье|понедельник|вторник|среда|четверг|пятница|суббота"),
+dshort: sp("вс|пн|вт|ср|чт|пт|сб")},
+it: {dec: ",", grp: ".", pct: "%", cur: "s", min2: true, sym: {USD: "USD", JPY: "JPY"}, and: " e ", and2: " e ", or: " o ", or2: " o ",
+num: "{DD}/{MM}/{Y}", short: "{DD}/{MM}/{YY}", med: "{D} {MMM} {Y}",
+long: "{D} {MMMM} {Y}", full: "{W} {D} {MMMM} {Y}", md: "{D} {MMMM}", my: "{MMMM} {Y}",
+wmd: "{W} {D} {MMMM}", h12: false, hh: true, join: ", ", at: " alle ore ",
+months: sp("gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre"),
+mshort: sp("gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic"),
+days: sp("domenica|lunedì|martedì|mercoledì|giovedì|venerdì|sabato"),
+dshort: sp("dom|lun|mar|mer|gio|ven|sab")},
+es: {dec: ",", grp: ".", pct: NB + "%", cur: "s", min2: true, sym: {USD: "US$", JPY: "JPY"}, ampm: ["a. m.", "p. m."], and: " y ", and2: " y ", or: " o ", or2: " o ",
+num: "{D}/{M}/{Y}", short: "{D}/{M}/{YY}", med: "{D} {MMM} {Y}",
+long: "{D} de {MMMM} de {Y}", full: "{W}, {D} de {MMMM} de {Y}", md: "{D} de {MMMM}", my: "{MMMM} de {Y}",
+wmd: "{W}, {D} de {MMMM}", h12: false, hh: false, join: ", ", at: " a las ",
+months: sp("enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre"),
+mshort: sp("ene|feb|mar|abr|may|jun|jul|ago|sept|oct|nov|dic"),
+days: sp("domingo|lunes|martes|miércoles|jueves|viernes|sábado"),
+dshort: sp("dom|lun|mar|mié|jue|vie|sáb")},
+};
+// British English, and the countries that write dates the same way
+const GB = Object.assign({}, LD.en, {
+num: "{DD}/{MM}/{Y}", short: "{DD}/{MM}/{Y}", med: "{D} {MMM} {Y}",
+long: "{D} {MMMM} {Y}", full: "{W}, {D} {MMMM} {Y}", md: "{D} {MMMM}",
+wmd: "{W} {D} {MMMM}", h12: false, hh: true, sym: {USD: "US$", JPY: "JP¥"}, ampm: ["am", "pm"],
+and: " and ", or: " or ",
+mshort: sp("Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept|Oct|Nov|Dec")});
+const SYM = {USD: "$", EUR: "€", GBP: "£", JPY: "¥", BRL: "R$", PLN: "zł", RUB: "₽",
+CAD: "CA$", AUD: "A$", MXN: "MX$", CNY: "CN¥", INR: "₹", KRW: "₩", CHF: "CHF"};
+const NOFRAC = {JPY: 1, KRW: 1, CLP: 1, ISK: 1, HUF: 0, VND: 1};
+
+// "en_US" is not a tag; "en-US" and "en-us" and "en" are.
+function canon(tag) {
+    if (typeof tag != "string" && !(tag && typeof tag == "object"))
+        throw new TypeError("a locale is a string");
+    tag = String(tag);
+    if (!/^[a-z]{2,3}(-[a-z0-9]{1,8})*$/i.test(tag))
+        throw new RangeError("Incorrect locale information provided");
+    return tag.split("-").map((p, i) => i == 0 ? p.toLowerCase() :
+    p.length == 2 ? p.toUpperCase() :
+    p.length == 4 ? p[0].toUpperCase() + p.slice(1).toLowerCase() : p.toLowerCase()).join("-");
+}
+function list(locales) {
+    if (locales === undefined) return [];
+    if (typeof locales == "string") return [canon(locales)];
+    if (locales === null || typeof locales != "object") throw new TypeError("locales is not a list");
+    if (typeof locales[Symbol.iterator] != "function") return [canon(locales)];
+    return Array.from(new Set(Array.from(locales, canon)));
+}
+// without the unicode extension, en-US-u-hc-h23
+const bare = (tag) => tag.replace(/-u(-[a-z0-9]{2,8})+/, "");
+const ours = (tag) => LD.hasOwnProperty(tag.split("-")[0]);
+function fallback() {
+    let tag = "en-US";
+    try { tag = canon(navigator.language); } catch(e) { }
+    if (tag == "en") tag = "en-US";
+    return ours(tag) ? tag : "en-US";
+}
+function resolve(locales) {
+    for (const t of list(locales)) if (ours(t)) return bare(t);
+    return fallback();
+}
+function data(tag) {
+    const p = tag.split("-");
+    if (p[0] == "en" && /^(GB|IE|AU|NZ|ZA|IN)$/.test(p[p.length - 1])) return GB;
+    return LD[p[0]];
+}
+function supportedLocalesOf(locales) { return list(locales).filter(ours); }
+function opt(o, name, values, dflt) {
+    let v = o[name];
+    if (v === undefined) return dflt;
+    v = String(v);
+    if (values && values.indexOf(v) < 0)
+        throw new RangeError(`Value ${v} out of range for Intl options property ${name}`);
+    return v;
+}
+function numopt(o, name, min, max, dflt) {
+    let v = o[name];
+    if (v === undefined) return dflt;
+    v = Number(v);
+    if (!(v >= min && v <= max)) throw new RangeError(name + " value is out of range.");
+    return Math.floor(v);
+}
+const join = (parts) => parts.map(p => p.value).join("");
+// Each of these can be called with or without new.
+function make(cls, args) { return new cls(...args); }
+
+// Numbers
+
+class NumberFormat {
+    #o; #d;
+    constructor(locales, options) {
+        const o = options === undefined ? {} : Object(options);
+        const locale = resolve(locales);
+        const style = opt(o, "style", ["decimal", "percent", "currency", "unit"], "decimal");
+        let currency = opt(o, "currency");
+        if (currency !== undefined) {
+            if (!/^[a-z]{3}$/i.test(currency)) throw new RangeError("Invalid currency code : " + currency);
+            currency = currency.toUpperCase();
+        }
+        if (style == "currency" && !currency) throw new TypeError("Currency code is required with currency style.");
+        const cfrac = NOFRAC[currency] ? 0 : 2;
+        const r = {locale, numberingSystem: "latn", style};
+        if (style == "currency") {
+            r.currency = currency;
+            r.currencyDisplay = opt(o, "currencyDisplay", ["code", "symbol", "narrowSymbol", "name"], "symbol");
+        }
+        r.minimumIntegerDigits = numopt(o, "minimumIntegerDigits", 1, 21, 1);
+        const notation = opt(o, "notation", ["standard", "scientific", "engineering", "compact"], "standard");
+        const minsd = o.minimumSignificantDigits, maxsd = o.maximumSignificantDigits;
+        if (minsd !== undefined || maxsd !== undefined) {
+            r.minimumSignificantDigits = numopt(o, "minimumSignificantDigits", 1, 21, 1);
+            r.maximumSignificantDigits = numopt(o, "maximumSignificantDigits", r.minimumSignificantDigits, 21, 21);
+        } else {
+            const dmin = style == "currency" ? cfrac : 0;
+            const dmax = style == "currency" ? cfrac : style == "percent" ? 0 : 3;
+            let min = numopt(o, "minimumFractionDigits", 0, 100, undefined);
+            let max = numopt(o, "maximumFractionDigits", 0, 100, undefined);
+            if (min === undefined) min = Math.min(dmin, max === undefined ? dmin : max);
+            if (max === undefined) max = Math.max(dmax, min);
+            if (min > max) throw new RangeError("maximumFractionDigits value is out of range.");
+            r.minimumFractionDigits = min, r.maximumFractionDigits = max;
+        }
+        const g = o.useGrouping;
+        r.useGrouping = g === undefined ? "auto" : (g === false || g === "false") ? false : g === true ? "always" : String(g);
+        r.notation = notation;
+        if (notation == "compact") r.compactDisplay = opt(o, "compactDisplay", ["short", "long"], "short");
+        r.signDisplay = opt(o, "signDisplay", ["auto", "never", "always", "exceptZero", "negative"], "auto");
+        this.#o = r, this.#d = data(locale);
+    }
+    resolvedOptions() { return Object.assign({}, this.#o); }
+    formatToParts(n) {
+        const o = this.#o, d = this.#d, parts = [];
+        let x = typeof n == "bigint" ? Number(n) : Number(n);
+        const neg = x < 0 || Object.is(x, -0);
+        x = Math.abs(x);
+        let digits = [], suffix = "";
+        if (isNaN(x)) digits.push({type: "nan", value: "NaN"});
+        else if (x == Infinity) digits.push({type: "infinity", value: "∞"});
+        else {
+            if (o.style == "percent") x *= 100;
+            let min = o.minimumFractionDigits, max = o.maximumFractionDigits;
+            // 1.2K and 12K and 123K, in English only; other languages get the whole number
+            if (o.notation == "compact" && d === LD.en || o.notation == "compact" && d === GB) {
+                const k = x >= 1e12 ? 4 : x >= 1e9 ? 3 : x >= 1e6 ? 2 : x >= 1e3 ? 1 : 0;
+                if (k) {
+                    x /= Math.pow(1000, k), suffix = " KMBT"[k];
+                    min = 0, max = x < 10 ? 1 : 0;
+                    if (Number(x.toFixed(max)) >= 1000 && k < 4) x /= 1000, suffix = " KMBT"[k + 1], max = 1;
+                } else min = 0, max = 0;
+            }
+            if (o.maximumSignificantDigits !== undefined) {
+                if (x) {
+                    x = Number(x.toPrecision(o.maximumSignificantDigits));
+                    const e = Math.floor(Math.log10(x));
+                    max = Math.max(0, Math.min(100, o.maximumSignificantDigits - 1 - e));
+                    min = Math.max(0, Math.min(max, o.minimumSignificantDigits - 1 - e));
+                } else min = o.minimumSignificantDigits - 1, max = min;
+            }
+            let s = x < 1e21 ? x.toFixed(max) : BigInt(x).toString();
+            let [ip, fp = ""] = s.split(".");
+            while (fp.length > min && fp.endsWith("0")) fp = fp.slice(0, -1);
+            ip = ip.padStart(o.minimumIntegerDigits, "0");
+            let grouped = o.useGrouping !== false && ip.length > 3;
+            if (grouped && ip.length == 4 && (d.min2 || o.useGrouping == "min2") && o.useGrouping != "always") grouped = false;
+            if (grouped) {
+                const head = ip.length % 3 || 3;
+                digits.push({type: "integer", value: ip.slice(0, head)});
+                for (let i = head; i < ip.length; i += 3)
+                    digits.push({type: "group", value: d.grp}, {type: "integer", value: ip.slice(i, i + 3)});
+            } else digits.push({type: "integer", value: ip});
+            if (fp) digits.push({type: "decimal", value: d.dec}, {type: "fraction", value: fp});
+            if (suffix) digits.push({type: "compact", value: suffix});
+        }
+        const zero = !neg && x == 0 || isNaN(x);
+        const sd = o.signDisplay;
+        if (neg && sd != "never" && !(sd == "exceptZero" && x == 0) && !(sd == "negative" && x == 0))
+            parts.push({type: "minusSign", value: "-"});
+        else if (!neg && (sd == "always" || sd == "exceptZero" && !zero))
+            parts.push({type: "plusSign", value: "+"});
+        let sym;
+        if (o.style == "currency")
+            sym = o.currencyDisplay == "code" || o.currencyDisplay == "name" ? o.currency :
+            (d.sym && d.sym[o.currency] || SYM[o.currency] || o.currency);
+        if (sym && d.cur[0] == "p") {
+            parts.push({type: "currency", value: sym});
+            if (d.cur == "pn" || o.currencyDisplay == "code" || /[A-Za-z]$/.test(sym) && sym.length > 2)
+                parts.push({type: "literal", value: NB});
+        }
+        parts.push(...digits);
+        if (o.style == "percent") {
+            if (d.pct.length > 1) parts.push({type: "literal", value: d.pct[0]});
+            parts.push({type: "percentSign", value: "%"});
+        }
+        if (sym && d.cur[0] == "s")
+            parts.push({type: "literal", value: NB}, {type: "currency", value: sym});
+        return parts;
+    }
+    format(n) { return join(this.formatToParts(n)); }
+}
+
+// Dates
+
+// our own zone, like America/Denver; this comes from the system
+// If it has no name, as when TZ=EST5EDT, then Etc/GMT+5 says as much as we know.
+function localZone() {
+    const z = eb$timezone();
+    if (z) return z;
+    const m = new Date().getTimezoneOffset();
+    return m && m % 60 == 0 ? "Etc/GMT" + (m > 0 ? "+" : "-") + Math.abs(m) / 60 : "UTC";
+}
+const isUTC = (z) => /^(utc|gmt|etc\/utc|etc\/gmt|z)$/i.test(z);
+// minutes east of Greenwich, for this zone at this time
+function offset(zone, local, ms) {
+    if (local) return -new Date(ms).getTimezoneOffset();
+    if (isUTC(zone)) return 0;
+    const m = eb$tzoffset(zone, ms);
+    return m === null ? 0 : m;
+}
+function gmt(minutes) {
+    if (!minutes) return "UTC";
+    const a = Math.abs(minutes), h = Math.floor(a / 60), m = a % 60;
+    return "GMT" + (minutes < 0 ? "-" : "+") + h + (m ? ":" + String(m).padStart(2, "0") : "");
+}
+const STYLES = ["full", "long", "medium", "short"];
+const DFIELDS = ["weekday", "year", "month", "day"], TFIELDS = ["hour", "minute", "second"];
+
+class DateTimeFormat {
+    #o; #d; #local; #padh;
+    // need: "date", "time" or "any"; dflt: "date", "time" or "all".
+    // These are for Date.toLocaleString and friends.
+    constructor(locales, options, need = "any", dflt = "date") {
+        const o = options === undefined ? {} : Object(options);
+        const locale = resolve(locales);
+        const r = {locale, calendar: "gregory", numberingSystem: "latn"};
+        let zone = o.timeZone;
+        this.#local = zone === undefined;
+        if (zone === undefined) zone = localZone();
+        else {
+            zone = String(zone);
+            if (isUTC(zone)) zone = "UTC";
+            else if (eb$tzoffset(zone, 0) === null)
+                throw new RangeError("Invalid time zone specified: " + zone);
+        }
+        r.timeZone = zone;
+        if (o.hour12 !== undefined) r.hour12 = !!o.hour12;
+        else {
+            const hc = opt(o, "hourCycle", ["h11", "h12", "h23", "h24"]);
+            if (hc) r.hour12 = hc == "h11" || hc == "h12";
+        }
+        const names = ["narrow", "short", "long"], nums = ["2-digit", "numeric"];
+        r.weekday = opt(o, "weekday", names);
+        r.year = opt(o, "year", nums);
+        r.month = opt(o, "month", nums.concat(names));
+        r.day = opt(o, "day", nums);
+        r.hour = opt(o, "hour", nums);
+        r.minute = opt(o, "minute", nums);
+        r.second = opt(o, "second", nums);
+        r.timeZoneName = opt(o, "timeZoneName", ["short", "long", "shortOffset", "longOffset", "shortGeneric", "longGeneric"]);
+        r.dateStyle = opt(o, "dateStyle", STYLES);
+        r.timeStyle = opt(o, "timeStyle", STYLES);
+        const hasd = DFIELDS.some(f => r[f]), hast = TFIELDS.some(f => r[f]);
+        // 09:07 for a time style or the default time, but 9:07 for hour: "numeric"
+        this.#padh = !r.hour;
+        if ((r.dateStyle || r.timeStyle) && (hasd || hast || r.timeZoneName))
+            throw new TypeError("Can't set option when dateStyle or timeStyle is used");
+        if (!r.dateStyle && !r.timeStyle) {
+            const wantd = need == "date" ? !hasd : need == "any" ? !hasd && !hast : false;
+            const wantt = need == "time" ? !hast : false;
+            if (wantd && dflt != "time" || need == "any" && !hasd && !hast && dflt == "all")
+                r.year = r.month = r.day = "numeric";
+            if (wantt && dflt != "date" || need == "any" && !hasd && !hast && dflt == "all")
+                r.hour = r.minute = r.second = "numeric";
+            if (need == "any" && !hasd && !hast && dflt == "time") {
+                r.hour = r.minute = r.second = "numeric";
+                delete r.year, delete r.month, delete r.day;
+            }
+        }
+        for (const k in r) if (r[k] === undefined) delete r[k];
+        this.#o = r, this.#d = data(locale);
+    }
+    resolvedOptions() { return Object.assign({}, this.#o); }
+    #datePattern() {
+        const o = this.#o, d = this.#d;
+        if (o.dateStyle) return d[{full: "full", long: "long", medium: "med", short: "short"}[o.dateStyle]];
+        const w = o.weekday, y = o.year, m = o.month, dd = o.day;
+        if (!w && !y && !m && !dd) return "";
+        let p;
+        if (m == "long" || m == "short" || m == "narrow") {
+            if (dd && y) p = w ? d.full : d.long;
+            else if (dd) p = w ? d.wmd : d.md;
+            else if (y) p = d.my;
+            else p = "{MMMMn}";
+            if (m != "long") {
+                // with a short month, the medium date if that has a month name
+                if (dd && y && !w && /MMM/.test(d.med)) p = d.med;
+                else p = p.replace(/MMMMn?/g, "MMM");
+            }
+        } else if (!y && !m && !dd) p = "{W}";
+        else {
+            // the numeric pattern, less the pieces that were not asked for
+            const want = {D: dd, DD: dd, M: m, MM: m, Y: y, YY: y};
+            p = "";
+            for (const t of d.num.matchAll(/([^{}]*)\{(\w+)\}/g))
+                if (want[t[2]]) p += (p ? t[1] : "") + "{" + t[2] + "}";
+            if (w) p = "{W}, " + p;
+        }
+        if (w && w != "long") p = p.replace("{W}", "{w}");
+        if (dd == "2-digit") p = p.replace("{D}", "{DD}");
+        if (m == "2-digit") p = p.replace("{M}", "{MM}");
+        if (y == "2-digit") p = p.replace("{Y}", "{YY}");
+        return p;
+    }
+    formatToParts(date) {
+        const o = this.#o, d = this.#d;
+        const ms = date === undefined ? Date.now() : Number(date);
+        if (isNaN(ms) || Math.abs(ms) > 8.64e15) throw new RangeError("Invalid time value");
+        const off = offset(o.timeZone, this.#local, ms);
+        const t = new Date(ms + off * 60000);
+        const two = (n) => String(n).padStart(2, "0");
+        const Y = t.getUTCFullYear(), M = t.getUTCMonth(), D = t.getUTCDate(), wd = t.getUTCDay();
+        const parts = [];
+        const lit = (s) => {
+            if (!s) return;
+            const l = parts[parts.length - 1];
+            if (l && l.type == "literal") l.value += s;
+            else parts.push({type: "literal", value: s});
+        };
+        const tokens = {
+            D: ["day", String(D)], DD: ["day", two(D)],
+            M: ["month", String(M + 1)], MM: ["month", two(M + 1)],
+            MMM: ["month", d.mshort[M]], MMMM: ["month", d.months[M]],
+            MMMMn: ["month", (d.mnom || d.months)[M]],
+            Y: ["year", String(Y)], YY: ["year", two(Math.abs(Y) % 100)],
+            W: ["weekday", d.days[wd]], w: ["weekday", d.dshort[wd]]};
+        const dp = this.#datePattern();
+        let last = 0;
+        for (const m of dp.matchAll(/\{(\w+)\}/g)) {
+            lit(dp.slice(last, m.index));
+            parts.push({type: tokens[m[1]][0], value: tokens[m[1]][1]});
+            last = m.index + m[0].length;
+        }
+        lit(dp.slice(last));
+        const ts = o.timeStyle;
+        const wanth = ts || o.hour, wantm = ts || o.minute, wants = ts ? ts != "short" : o.second;
+        if (wanth || wantm || wants) {
+            if (dp) lit(o.dateStyle == "long" || o.dateStyle == "full" ? d.at :
+            /MMM/.test(dp) && d.join2 ? d.join2 : d.join);
+            const h12 = o.hour12 !== undefined ? o.hour12 : d.h12;
+            const h = t.getUTCHours();
+            let first = true;
+            if (wanth) {
+                let hs = h12 ? String((h + 11) % 12 + 1) : String(h);
+                if (o.hour == "2-digit" || !h12 && d.hh && this.#padh && (wantm || wants)) hs = two(hs);
+                parts.push({type: "hour", value: hs}), first = false;
+            }
+            if (wantm) {
+                if (!first) lit(":");
+                const m = t.getUTCMinutes();
+                parts.push({type: "minute", value: first && o.minute != "2-digit" ? String(m) : two(m)}), first = false;
+            }
+            if (wants) {
+                if (!first) lit(":");
+                const s = t.getUTCSeconds();
+                parts.push({type: "second", value: first && o.second != "2-digit" ? String(s) : two(s)});
+            }
+            if (wanth && h12) {
+                lit(" ");
+                parts.push({type: "dayPeriod", value: (d.ampm || ["AM", "PM"])[h < 12 ? 0 : 1]});
+            }
+        }
+        if (o.timeZoneName || ts == "long" || ts == "full") {
+            lit(" ");
+            parts.push({type: "timeZoneName", value: gmt(off)});
+        }
+        return parts;
+    }
+    format(date) { return join(this.formatToParts(date)); }
+    formatRange(a, b) { return this.format(a) + " – " + this.format(b); }
+}
+
+// Plural rules, cardinal and ordinal
+
+const PLURAL = {
+    en: (n, i, v) => i == 1 && !v ? "one" : "other",
+    de: (n, i, v) => i == 1 && !v ? "one" : "other",
+    it: (n, i, v) => i == 1 && !v ? "one" : i && !(i % 1e6) && !v ? "many" : "other",
+    es: (n, i, v) => n == 1 ? "one" : i && !(i % 1e6) && !v ? "many" : "other",
+    fr: (n, i, v) => i == 0 || i == 1 ? "one" : i && !(i % 1e6) && !v ? "many" : "other",
+    pt: (n, i, v) => i == 0 || i == 1 ? "one" : i && !(i % 1e6) && !v ? "many" : "other",
+    pl: (n, i, v) => v ? "other" : i == 1 ? "one" :
+        i % 10 >= 2 && i % 10 <= 4 && !(i % 100 >= 12 && i % 100 <= 14) ? "few" : "many",
+    ru: (n, i, v) => v ? "other" : i % 10 == 1 && i % 100 != 11 ? "one" :
+        i % 10 >= 2 && i % 10 <= 4 && !(i % 100 >= 12 && i % 100 <= 14) ? "few" : "many",
+};
+const ORDINAL = {
+    en: (n) => n % 10 == 1 && n % 100 != 11 ? "one" : n % 10 == 2 && n % 100 != 12 ? "two" :
+        n % 10 == 3 && n % 100 != 13 ? "few" : "other",
+    fr: (n) => n == 1 ? "one" : "other",
+    it: (n) => n == 8 || n == 11 || n == 80 || n == 800 ? "many" : "other",
+};
+const CATS = {en: ["one", "other"], de: ["one", "other"], it: ["one", "many", "other"],
+es: ["one", "many", "other"], fr: ["one", "many", "other"], pt: ["one", "many", "other"],
+pl: ["one", "few", "many", "other"], ru: ["one", "few", "many", "other"]};
+const OCATS = {en: ["one", "two", "few", "other"], fr: ["one", "other"], it: ["many", "other"]};
+
+class PluralRules {
+    #o; #lang;
+    constructor(locales, options) {
+        const o = options === undefined ? {} : Object(options);
+        const locale = resolve(locales);
+        this.#lang = locale.split("-")[0];
+        this.#o = {locale, type: opt(o, "type", ["cardinal", "ordinal"], "cardinal"),
+        minimumIntegerDigits: 1, minimumFractionDigits: 0, maximumFractionDigits: 3};
+    }
+    resolvedOptions() {
+        const r = Object.assign({}, this.#o);
+        r.pluralCategories = (r.type == "ordinal" ? OCATS[this.#lang] || ["other"] : CATS[this.#lang]).slice();
+        return r;
+    }
+    select(n) {
+        n = Math.abs(Number(n));
+        if (!isFinite(n)) return "other";
+        const i = Math.floor(n), v = n != i;
+        if (this.#o.type == "ordinal") return v || !ORDINAL[this.#lang] ? "other" : ORDINAL[this.#lang](n);
+        return PLURAL[this.#lang](n, i, v);
+    }
+}
+
+// Lists: a, b, and c
+
+class ListFormat {
+    #o; #d;
+    constructor(locales, options) {
+        const o = options === undefined ? {} : Object(options);
+        const locale = resolve(locales);
+        this.#o = {locale, type: opt(o, "type", ["conjunction", "disjunction", "unit"], "conjunction"),
+        style: opt(o, "style", ["long", "short", "narrow"], "long")};
+        this.#d = data(locale);
+    }
+    resolvedOptions() { return Object.assign({}, this.#o); }
+    formatToParts(items) {
+        const a = Array.from(items, (x) => { if (typeof x != "string") throw new TypeError("not a string"); return x; });
+        const d = this.#d, t = this.#o.type, parts = [];
+        const last = t == "unit" ? ", " : t == "disjunction" ? d.or : d.and;
+        const pair = t == "unit" ? ", " : t == "disjunction" ? d.or2 : d.and2;
+        a.forEach((x, i) => {
+            if (i) parts.push({type: "literal", value: a.length == 2 ? pair : i == a.length - 1 ? last : ", "});
+            parts.push({type: "element", value: x});
+        });
+        return parts;
+    }
+    format(items) { return join(this.formatToParts(items)); }
+}
+
+// Collation, by way of localeCompare, which is all quickjs gives us.
+
+class Collator {
+    #o;
+    constructor(locales, options) {
+        const o = options === undefined ? {} : Object(options);
+        this.#o = {locale: resolve(locales), usage: opt(o, "usage", ["sort", "search"], "sort"),
+        sensitivity: opt(o, "sensitivity", ["base", "accent", "case", "variant"], "variant"),
+        ignorePunctuation: !!o.ignorePunctuation, collation: "default",
+        numeric: !!o.numeric, caseFirst: opt(o, "caseFirst", ["upper", "lower", "false"], "false")};
+        // compare is a bound function, as it is passed to sort()
+        const c = this;
+        Object.defineProperty(this, "compare", {value: (a, b) => c.#cmp(String(a), String(b)), configurable: true});
+    }
+    resolvedOptions() { return Object.assign({}, this.#o); }
+    #fold(s) {
+        const k = this.#o.sensitivity;
+        if (k == "base" || k == "case") s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        if (k == "base" || k == "accent") s = s.toLowerCase();
+        if (this.#o.ignorePunctuation) s = s.replace(/[\p{P}\s]/gu, "");
+        return s;
+    }
+    #cmp(a, b) {
+        a = this.#fold(a), b = this.#fold(b);
+        if (this.#o.numeric) {
+            // runs of digits compare as numbers
+            const x = a.split(/(\d+)/), y = b.split(/(\d+)/);
+            for (let i = 0; i < x.length && i < y.length; ++i) {
+                let r;
+                if (i % 2) r = Number(x[i]) - Number(y[i]);
+                else r = x[i].localeCompare(y[i]);
+                if (r) return r < 0 ? -1 : 1;
+            }
+            return x.length == y.length ? 0 : x.length < y.length ? -1 : 1;
+        }
+        // letters first, whatever their accents or case; then accents; then case
+        const strip = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        const x = strip(a).toLowerCase(), y = strip(b).toLowerCase();
+        if (x != y) return x < y ? -1 : 1;
+        const x2 = a.toLowerCase(), y2 = b.toLowerCase();
+        if (x2 != y2) return x2 < y2 ? -1 : 1;
+        // lower case before upper
+        return a == b ? 0 : a > b ? -1 : 1;
+    }
+}
+
+// The window's Intl. A function that can be called without new still
+// makes an instance of its class, and instanceof works either way.
+const Intl = {};
+const classes = {NumberFormat, DateTimeFormat, PluralRules, ListFormat, Collator};
+for (const name in classes) {
+    const cls = classes[name];
+    const f = function(locales, options) {
+        if (!new.target && (name == "PluralRules" || name == "ListFormat"))
+            throw new TypeError(`Constructor Intl.${name} requires 'new'`);
+        return new cls(locales, options);
+    };
+    odp(f, "name", {value: name});
+    odp(f, "length", {value: 0});
+    f.prototype = cls.prototype;
+    odp(cls.prototype, "constructor", {value: f, writable: true, configurable: true});
+    odp(cls.prototype, Symbol.toStringTag, {value: "Intl." + name, configurable: true});
+    odp(f, "supportedLocalesOf", {value: supportedLocalesOf, writable: true, configurable: true});
+    sfts(f);
+    odp(Intl, name, {value: f, writable: true, configurable: true});
+}
+odp(Intl, "getCanonicalLocales", {value: list, writable: true, configurable: true});
+
+// A locale taken apart: language, script, region.
+// The likely script and region are known only for our eight languages.
+const likely = {en: "Latn-US", fr: "Latn-FR", pt: "Latn-BR", pl: "Latn-PL",
+de: "Latn-DE", ru: "Cyrl-RU", it: "Latn-IT", es: "Latn-ES"};
+const localekeys = ["calendar", "collation", "hourCycle", "caseFirst", "numeric", "numberingSystem"];
+class Locale {
+    constructor(tag, options) {
+        if (tag instanceof Locale) tag = tag.toString();
+        if (typeof tag != "string") throw new TypeError("First argument to Intl.Locale constructor can't be empty or missing");
+        const m = tag.match(/^([a-z]{2,3})(?:[-_]([a-z]{4}))?(?:[-_]([a-z]{2}|\d{3}))?(?:[-_].*)?$/i);
+        if (!m) throw new RangeError("Incorrect locale information provided");
+        let lang = m[1].toLowerCase(), script = m[2], region = m[3];
+        const o = (typeof options == "object" && options) || {};
+        if (o.language) lang = ("" + o.language).toLowerCase();
+        if (o.script) script = "" + o.script;
+        if (o.region) region = "" + o.region;
+        if (script) script = script[0].toUpperCase() + script.slice(1).toLowerCase();
+        if (region) region = region.toUpperCase();
+        const put = (k, v) => odp(this, k, {value: v, enumerable: true, configurable: true});
+        put("language", lang); put("script", script); put("region", region);
+        put("baseName", [lang, script, region].filter((x) => x).join("-"));
+        for (const k of localekeys) put(k, o[k] === undefined ? undefined : k == "numeric" ? !!o[k] : "" + o[k]);
+    }
+    toString() { return this.baseName; }
+    maximize() {
+        const l = likely[this.language];
+        if (!l) return new Locale(this.baseName);
+        const [s, r] = l.split("-");
+        return new Locale([this.language, this.script || s, this.region || r].join("-"));
+    }
+    minimize() {
+        const l = likely[this.language];
+        if (!l) return new Locale(this.baseName);
+        const [s, r] = l.split("-");
+        const script = this.script && this.script != s ? this.script : "";
+        const region = this.region && (this.region != r || script) ? this.region : "";
+        return new Locale([this.language, script, region].filter((x) => x).join("-"));
+    }
+}
+odp(Locale.prototype, Symbol.toStringTag, {value: "Intl.Locale", configurable: true});
+sfts(Locale);
+odp(Intl, "Locale", {value: Locale, writable: true, configurable: true});
+
+// Cut text into letters, words or sentences. This follows simple rules,
+// not the full Unicode ones, but it is right for ordinary western text.
+const cutters = {
+    // a character with the marks and joiners that ride along with it
+    grapheme: /\r\n|(?:\p{RI}\p{RI}|.)(?:[\p{M}\u200d\ufe0f\u{1f3fb}-\u{1f3ff}]|(?<=\u200d).)*/gsu,
+    // a run of letters and digits, with ' or . or , inside, or else one other character
+    word: /[\p{L}\p{N}_]+(?:['’.,:][\p{L}\p{N}_]+)*|\r\n|[ \t\u00a0]+|./gsu,
+    // up to the end punctuation, and the space that follows it
+    sentence: /.+?(?:[.!?]+["'”’)\]]*(?:\s+|$)|\n+\s*|$)/gsu
+};
+class Segments {
+    #text; #gran;
+    constructor(text, gran) { this.#text = text; this.#gran = gran; }
+    *[Symbol.iterator]() {
+        const re = new RegExp(cutters[this.#gran]);
+        let m;
+        while ((m = re.exec(this.#text))) {
+            if (!m[0]) { ++re.lastIndex; continue; }
+            const o = {segment: m[0], index: m.index, input: this.#text};
+            if (this.#gran == "word") o.isWordLike = /[\p{L}\p{N}]/u.test(m[0]);
+            yield o;
+        }
+    }
+    containing(i) {
+        i = Math.trunc(+i) || 0;
+        if (i < 0 || i >= this.#text.length) return undefined;
+        for (const o of this) if (i < o.index + o.segment.length) return o;
+    }
+}
+class Segmenter {
+    #loc; #gran;
+    constructor(locales, options) {
+        this.#loc = resolve(locales);
+        const g = options && options.granularity;
+        this.#gran = g === undefined ? "grapheme" : "" + g;
+        if (!cutters[this.#gran]) throw new RangeError("Value " + g + " out of range for Intl.Segmenter options property granularity");
+    }
+    segment(text) { return new Segments("" + text, this.#gran); }
+    resolvedOptions() { return {locale: this.#loc, granularity: this.#gran}; }
+    static supportedLocalesOf(l, o) { return supportedLocalesOf(l, o); }
+}
+odp(Segmenter.prototype, Symbol.toStringTag, {value: "Intl.Segmenter", configurable: true});
+sfts(Segmenter);
+odp(Intl, "Segmenter", {value: Segmenter, writable: true, configurable: true});
+
+// What we support, which is not much beyond the western calendar and digits.
+// Time zones are whatever the system has.
+const currencies = ["AUD", "BRL", "CAD", "CHF", "CNY", "EUR", "GBP", "INR", "JPY",
+"MXN", "PLN", "RUB", "USD"];
+odp(Intl, "supportedValuesOf", {value: function(key) {
+    switch ("" + key) {
+    case "calendar": return ["gregory"];
+    case "collation": return ["default"];
+    case "currency": return currencies.slice();
+    case "numberingSystem": return ["latn"];
+    case "unit": return [];
+    case "timeZone": {
+        const a = [];
+        for (const line of (eb$zonelist() || "").split("\n")) {
+            const f = line.split("\t");
+            if (line[0] != "#" && f[2]) a.push(f[2]);
+        }
+        if (!a.length) a.push(localZone());
+        return Array.from(new Set(a)).sort();
+    }
+    }
+    throw new RangeError("Invalid key : " + key);
+}, writable: true, configurable: true});
+odp(Intl, Symbol.toStringTag, {value: "Intl", configurable: true});
+odp(window, "Intl", {value: Intl, writable: true, configurable: true});
+
+// Numbers and dates of this window print themselves the same way.
+odp(Number.prototype, "toLocaleString", {value: function(locales, options) {
+    return new NumberFormat(locales, options).format(this.valueOf());
+}, writable: true, configurable: true});
+odp(BigInt.prototype, "toLocaleString", {value: function(locales, options) {
+    return new NumberFormat(locales, options).format(this.valueOf());
+}, writable: true, configurable: true});
+const datemethod = (need, dflt) => function(locales, options) {
+    if (isNaN(this.getTime())) return "Invalid Date";
+    return new DateTimeFormat(locales, options, need, dflt).format(this);
+};
+odp(Date.prototype, "toLocaleString", {value: datemethod("any", "all"), writable: true, configurable: true});
+odp(Date.prototype, "toLocaleDateString", {value: datemethod("date", "date"), writable: true, configurable: true});
+odp(Date.prototype, "toLocaleTimeString", {value: datemethod("time", "time"), writable: true, configurable: true});
+})();
 
 // Some members under document that are shorthand for getElementsByTagName
 sdp("links", document.getElementsByTagName("a|area"))
@@ -6878,6 +8415,15 @@ collapse(side) {
         return r;
     }
 
+    // parse html into a fragment, as though it were written at this spot
+    createContextualFragment(h) {
+        const div = document.createElement("div");
+        div.innerHTML = h;
+        const frag = document.createDocumentFragment();
+        while(div.firstChild) frag.appendChild(div.firstChild);
+        return frag;
+    }
+
     cloneContents() {
         if(!this.normal$ize()) return document.createDocumentFragment();
         this.base = this.anc ? this.anc : this.start0;
@@ -7101,8 +8647,89 @@ Range.registry = new FinalizationRegistry(t => {
     if(!s1.size) delete t.range$set;
 });
 
+/* Turn the name of a module, as written in an import, into its url.
+base is the url of the module that is doing the import.
+This is called from C, eb_module_normalize() in jseng-quick.c.
+The import map, if there is one, is in <script type=importmap>, as json. */
+;(function() {
+const isurl = (n) => /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(n);
+const isrel = (n) => /^(\/|\.\/|\.\.\/)/.test(n);
+let map = null, mapcount = -1;
+function importMap()
+{
+    const scripts = [];
+    for(const t of document.getElementsByTagName("script"))
+        if(typeof t.type == "string" && t.type.toLowerCase() == "importmap")
+            scripts.push(t);
+    if(map && scripts.length == mapcount) return map;
+    map = {imports: {}, scopes: {}};
+    mapcount = scripts.length;
+    const docbase = window.eb$base;
+    const key = (k) => (isurl(k) || isrel(k)) ? resolveURL(docbase, k) : k;
+    const table = (from, to) => {
+        if(!from || typeof from != "object") return;
+        for(const k in from) {
+            const k2 = key(k);
+            // the first map to mention a name wins
+            if(k2 in to || typeof from[k] != "string") continue;
+            to[k2] = resolveURL(docbase, from[k]);
+        }
+    };
+    for(const t of scripts) {
+        let j;
+        try { j = JSON.parse(t.text); } catch(e) {
+            alert3("import map is not json: " + e);
+            continue;
+        }
+        if(!j || typeof j != "object") continue;
+        table(j.imports, map.imports);
+        if(j.scopes && typeof j.scopes == "object")
+            for(const sc in j.scopes) {
+                const sc2 = resolveURL(docbase, sc);
+                if(!map.scopes[sc2]) map.scopes[sc2] = {};
+                table(j.scopes[sc], map.scopes[sc2]);
+            }
+    }
+    return map;
+}
+// an exact match, or the longest prefix that ends in slash
+function lookup(table, name)
+{
+    if(typeof table[name] == "string") return table[name];
+    let best = null;
+    for(const k in table)
+        if(k.endsWith("/") && name.startsWith(k) &&
+        (!best || k.length > best.length)) best = k;
+    return best ? table[best] + name.substring(best.length) : null;
+}
+swp("eb$resolveModule", function(base, name) {
+    // import() in an ordinary script, which is known by its file name only
+    if(!isurl(base) && isurl(window.eb$base)) base = window.eb$base;
+    const m = importMap();
+    const url = isurl(name) ? name : isrel(name) ? resolveURL(base, name) : null;
+    const want = url ?? name;
+    // the most specific scope that holds the importer comes first
+    const scopes = Object.keys(m.scopes).sort((a, b) => b.length - a.length);
+    for(const sc of scopes) {
+        if(base != sc && !(sc.endsWith("/") && base.startsWith(sc))) continue;
+        const r = lookup(m.scopes[sc], want);
+        if(r) return r;
+    }
+    return lookup(m.imports, want) ?? want;
+});
+})();
+
 swp("onmessage$$queue", []);
 swpv("postMessage", function (message,target_origin, transfer) {
+    // A script may call this with no arguments, to see that it throws.
+    if(!arguments.length)
+        throw new TypeError("postMessage requires at least 1 argument");
+    // The second argument can be an object: {targetOrigin, transfer}
+    if(target_origin && typeof target_origin == "object") {
+        transfer = target_origin.transfer;
+        target_origin = target_origin.targetOrigin;
+    }
+    if(target_origin != null) target_origin = String(target_origin);
     let locstring = `${window.location.protocol}//${window.location.hostname}:${window.location.port}`;
     if(!window.location.port)
         locstring += window.mw$.setDefaultPort(window.location.protocol);
@@ -7118,6 +8745,8 @@ swpv("postMessage", function (message,target_origin, transfer) {
         let standard_port = window.mw$.setDefaultPort(target_protocol);
         target_origin += ":" + standard_port;
     }
+    // message could be undefined or null, that is allowed
+    const mlen = typeof message == "string" ? message.length : 0;
     if (target_origin == locstring || target_origin == "*") {
         const me = {};
         let w = my$win();
@@ -7137,12 +8766,12 @@ swpv("postMessage", function (message,target_origin, transfer) {
                 if(transfer[i].eb$ctx) transfer[i].eb$ctx = window.eb$ctx;
         }
         window.onmessage$$queue.push(me);
-        alert3("posting message of length " + message.length + " to window context " + window.eb$ctx + " ↑" +
-            (message.length >= 200 ? "long" : message)
+        alert3("posting message of length " + mlen + " to window context " + window.eb$ctx + " ↑" +
+            (mlen >= 200 ? "long" : message)
             + "↑");
     } else {
         alert3("postMessage mismatch " + locstring + " | " + target_origin + " carrying ↑" +
-            (message.length >= 200 ? "long" : message)
+            (mlen >= 200 ? "long" : message)
             + "↑");
     }
 })
@@ -7159,12 +8788,13 @@ MediaQueryList.prototype.nodeName = "MediaQueryList";
 MediaQueryList.prototype.addListener = function(f) { this.addEventListener("mediaChange", f, false); };
 MediaQueryList.prototype.removeListener = function(f) { this.removeEventListener("mediaChange", f, false); };
 
-swpv("matchMedia", function(s) {
+// Pages wrap matchMedia, so it has to be changeable, as it is in a browser.
+odp(window, "matchMedia", {value: function(s) {
 var q = new MediaQueryList;
 q.media = s;
 q.matches = eb$media(s);
 return q;
-})
+}, enumerable:true, writable:true, configurable:true});
 
 
 sdp("implementation", {
@@ -7574,78 +9204,2721 @@ class MutationRecord
 swc(MutationRecord);
 
 swpv("crypto", {})
+// The bytes come from openssl, by way of eb$random; not from Math.random().
 crypto.getRandomValues = function(a) {
-if(typeof a != "object") return NULL;
-var l = a.length;
-for(var i=0; i<l; ++i) a[i] = Math.floor(Math.random()*0x100000000);
+const ok = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array,
+Int32Array, Uint32Array, BigInt64Array, BigUint64Array];
+if(!ArrayBuffer.isView(a))
+throw new TypeError("getRandomValues needs a typed array");
+if(!ok.some(c => a instanceof c))
+throw new DOMException("getRandomValues needs an integer typed array", "TypeMismatchError");
+if(a.byteLength > 65536)
+throw new DOMException("getRandomValues: more than 65536 bytes", "QuotaExceededError");
+if(!eb$random(a))
+throw new DOMException("no random bytes available", "OperationError");
 return a;
 }
 
+// a version 4 uuid, from the same random numbers as getRandomValues
+crypto.randomUUID = function() {
+const b = crypto.getRandomValues(new Uint8Array(16));
+b[6] = b[6] & 0x0f | 0x40, b[8] = b[8] & 0x3f | 0x80;
+const h = Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;
+}
+
 swpc("ra$step", 0)
-swpv("requestAnimationFrame", function(f) {
+swpvc("requestAnimationFrame", function(f) {
 // There is nothing to animate, but scripts wait for the callback.
 if(typeof f == "function") setTimeout(() => f(performance.now()), 50);
 return ++ra$step;
 })
 
-swpv("cancelAnimationFrame", eb$voidfunction)
+swpvc("cancelAnimationFrame", eb$voidfunction)
 
-// link in the blob code
-swp("Blob", mw$.Blob)
-swp("File", mw$.File)
-swp("FileReader", mw$.FileReader)
-URL.createObjectURL = mw$.URL.createObjectURL
-URL.revokeObjectURL = mw$.URL.revokeObjectURL
-swp("FormData", mw$.FormData)
-swp("TextEncoder", mw$.TextEncoder)
-swp("TextDecoder", mw$.TextDecoder)
+// We are idle once the current script is done, so this is a short timer.
+swpvc("requestIdleCallback", function(f) {
+return setTimeout(() => f({didTimeout: false, timeRemaining: () => 50}), 1);
+})
+swpvc("cancelIdleCallback", function(id) { clearTimeout(id); })
+
+// A script hands us an error that it caught, as though it were not caught.
+// It goes to the error handlers of the window, and to the log if none
+// of them calls preventDefault().
+odp(window, "reportError", {enumerable:true, writable:true, configurable:true, value: function(e) {
+if(!arguments.length) throw new TypeError("reportError requires an argument");
+let message = "Uncaught " + e, filename = "", lineno = 0, colno = 0;
+if(e && typeof e.stack == "string") {
+const m = e.stack.match(/\((.*):(\d+):(\d+)\)/);
+if(m) filename = m[1], lineno = +m[2], colno = +m[3];
+}
+const ev = new ErrorEvent("error", {message, filename, lineno, colno, error: e, cancelable: true});
+if(window.dispatchEvent(ev)) alert3(message + (e && e.stack ? "\n" + e.stack : ""));
+}});
+
+/*********************************************************************
+Third party code: TextEncoder, TextDecoder, Blob, File, FileReader,
+URL.createObjectURL, URLSearchParams and FormData.
+This was in shared.js, one copy for all windows, and that made trouble.
+The arrays that it returned were arrays of the master window,
+so that instanceof Uint8Array was false in the page;
+FileReader could not find the document;
+and the classes were frozen, though some libraries add to them.
+Here each window compiles its own copy.
+If you want to grab a more recent snapshot, and you're not sure
+what I had to change to make it work, look for the edbrowse: comments.
+*********************************************************************/
+
+// TextDecoder TextEncoder   https://github.com/anonyco/FastestSmallestTextEncoderDecoder
+// There is a minimized version, which I don't use here.
+
+{ // a block, so that this flag is not a property of the window
+/** @define {boolean} */
+const ENCODEINTO_BUILD = false;
+
+(function(window){
+	"use strict";
+	//var log = Math.log;
+	//var LN2 = Math.LN2;
+	//var clz32 = Math.clz32 || function(x) {return 31 - log(x >> 0) / LN2 | 0};
+	var fromCharCode = String.fromCharCode;
+	var Object_prototype_toString = ({}).toString;
+	var sharedArrayBufferString = Object_prototype_toString.call(window["SharedArrayBuffer"]);
+	var undefinedObjectString = Object_prototype_toString();
+	var NativeUint8Array = window.Uint8Array;
+	var patchedU8Array = NativeUint8Array || Array;
+	var nativeArrayBuffer = NativeUint8Array ? ArrayBuffer : patchedU8Array;
+	var arrayBuffer_isView = nativeArrayBuffer.isView || function(x) {return x && "length" in x};
+	var arrayBufferString = Object_prototype_toString.call(nativeArrayBuffer.prototype);
+	var window_encodeURIComponent = encodeURIComponent;
+	var window_parseInt = parseInt;
+	var TextEncoderPrototype = TextEncoder["prototype"];
+	var GlobalTextEncoder = window["TextEncoder"];
+	var decoderRegexp = /[\xc0-\xff][\x80-\xbf]+|[\x80-\xff]/g;
+	var encoderRegexp = /[\x80-\uD7ff\uDC00-\uFFFF]|[\uD800-\uDBFF][\uDC00-\uDFFF]?/g;
+	var tmpBufferU16 = new (NativeUint8Array ? Uint16Array : patchedU8Array)(32);
+	var globalTextEncoderPrototype;
+	var globalTextEncoderInstance;
+	
+	/*function decoderReplacer(encoded) {
+		var cp0 = encoded.charCodeAt(0), codePoint=0x110000, i=0, stringLen=encoded.length|0, result="";
+		switch(cp0 >> 4) {
+			// no 1 byte sequences
+			case 12:
+			case 13:
+				codePoint = ((cp0 & 0x1F) << 6) | (encoded.charCodeAt(1) & 0x3F);
+				i = codePoint < 0x80 ? 0 : 2;
+				break;
+			case 14:
+				codePoint = ((cp0 & 0x0F) << 12) | ((encoded.charCodeAt(1) & 0x3F) << 6) | (encoded.charCodeAt(2) & 0x3F);
+				i = codePoint < 0x800 ? 0 : 3;
+				break;
+			case 15:
+				if ((cp0 >> 3) === 30) {
+					codePoint = ((cp0 & 0x07) << 18) | ((encoded.charCodeAt(1) & 0x3F) << 12) | ((encoded.charCodeAt(2) & 0x3F) << 6) | (encoded.charCodeAt(3) & 0x3F);
+					i = codePoint < 0x10000 ? 0 : 4;
+				}
+		}
+		if (i) {
+		    if (stringLen < i) {
+		    	i = 0;
+		    } else if (codePoint < 0x10000) { // BMP code point
+				result = fromCharCode(codePoint);
+			} else if (codePoint < 0x110000) {
+				codePoint = codePoint - 0x10080|0;//- 0x10000|0;
+				result = fromCharCode(
+					(codePoint >> 10) + 0xD800|0,  // highSurrogate
+					(codePoint & 0x3ff) + 0xDC00|0 // lowSurrogate
+				);
+			} else i = 0; // to fill it in with INVALIDs
+		}
+		
+		for (; i < stringLen; i=i+1|0) result += "\ufffd"; // fill rest with replacement character
+		
+		return result;
+	}*/
+	function TextDecoder(){};
+	TextDecoder["prototype"]["decode"] = function(inputArrayOrBuffer){
+		var inputAs8 = inputArrayOrBuffer, asObjectString;
+		if (!arrayBuffer_isView(inputAs8)) {
+			asObjectString = Object_prototype_toString.call(inputAs8);
+			if (asObjectString !== arrayBufferString && asObjectString !== sharedArrayBufferString && asObjectString !== undefinedObjectString)
+				throw TypeError("Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'");
+			inputAs8 = NativeUint8Array ? new patchedU8Array(inputAs8) : inputAs8 || [];
+		}
+		
+		var resultingString="", tmpStr="", index=0, len=inputAs8.length|0, lenMinus32=len-32|0, nextEnd=0, nextStop=0, cp0=0, codePoint=0, minBits=0, cp1=0, pos=0, tmp=-1;
+		// Note that tmp represents the 2nd half of a surrogate pair incase a surrogate gets divided between blocks
+		for (; index < len; ) {
+			nextEnd = index <= lenMinus32 ? 32 : len - index|0;
+			for (; pos < nextEnd; index=index+1|0, pos=pos+1|0) {
+				cp0 = inputAs8[index] & 0xff;
+				switch(cp0 >> 4) {
+					case 15:
+						cp1 = inputAs8[index=index+1|0] & 0xff;
+						if ((cp1 >> 6) !== 0b10 || 0b11110111 < cp0) {
+							index = index - 1|0;
+							break;
+						}
+						codePoint = ((cp0 & 0b111) << 6) | (cp1 & 0b00111111);
+						minBits = 5; // 20 ensures it never passes -> all invalid replacements
+						cp0 = 0x100; //  keep track of th bit size
+					case 14:
+						cp1 = inputAs8[index=index+1|0] & 0xff;
+						codePoint <<= 6;
+						codePoint |= ((cp0 & 0b1111) << 6) | (cp1 & 0b00111111);
+						minBits = (cp1 >> 6) === 0b10 ? minBits + 4|0 : 24; // 24 ensures it never passes -> all invalid replacements
+						cp0 = (cp0 + 0x100) & 0x300; // keep track of th bit size
+					case 13:
+					case 12:
+						cp1 = inputAs8[index=index+1|0] & 0xff;
+						codePoint <<= 6;
+						codePoint |= ((cp0 & 0b11111) << 6) | cp1 & 0b00111111;
+						minBits = minBits + 7|0;
+						
+						// Now, process the code point
+						if (index < len && (cp1 >> 6) === 0b10 && (codePoint >> minBits) && codePoint < 0x110000) {
+							cp0 = codePoint;
+							codePoint = codePoint - 0x10000|0;
+							if (0 <= codePoint/*0xffff < codePoint*/) { // BMP code point
+								//nextEnd = nextEnd - 1|0;
+								
+								tmp = (codePoint >> 10) + 0xD800|0;   // highSurrogate
+								cp0 = (codePoint & 0x3ff) + 0xDC00|0; // lowSurrogate (will be inserted later in the switch-statement)
+								
+								if (pos < 31) { // notice 31 instead of 32
+									tmpBufferU16[pos] = tmp;
+									pos = pos + 1|0;
+									tmp = -1;
+								}  else {// else, we are at the end of the inputAs8 and let tmp0 be filled in later on
+									// NOTE that cp1 is being used as a temporary variable for the swapping of tmp with cp0
+									cp1 = tmp;
+									tmp = cp0;
+									cp0 = cp1;
+								}
+							} else nextEnd = nextEnd + 1|0; // because we are advancing i without advancing pos
+						} else {
+							// invalid code point means replacing the whole thing with null replacement characters
+							cp0 >>= 8;
+							index = index - cp0 - 1|0; // reset index  back to what it was before
+							cp0 = 0xfffd;
+						}
+						
+						
+						// Finally, reset the variables for the next go-around
+						minBits = 0;
+						codePoint = 0;
+						nextEnd = index <= lenMinus32 ? 32 : len - index|0;
+					/*case 11:
+					case 10:
+					case 9:
+					case 8:
+						codePoint ? codePoint = 0 : cp0 = 0xfffd; // fill with invalid replacement character
+					case 7:
+					case 6:
+					case 5:
+					case 4:
+					case 3:
+					case 2:
+					case 1:
+					case 0:
+						tmpBufferU16[pos] = cp0;
+						continue;*/
+					default:
+						tmpBufferU16[pos] = cp0; // fill with invalid replacement character
+						continue;
+					case 11:
+					case 10:
+					case 9:
+					case 8:
+				}
+				tmpBufferU16[pos] = 0xfffd; // fill with invalid replacement character
+			}
+			tmpStr += fromCharCode(
+				tmpBufferU16[ 0], tmpBufferU16[ 1], tmpBufferU16[ 2], tmpBufferU16[ 3], tmpBufferU16[ 4], tmpBufferU16[ 5], tmpBufferU16[ 6], tmpBufferU16[ 7],
+				tmpBufferU16[ 8], tmpBufferU16[ 9], tmpBufferU16[10], tmpBufferU16[11], tmpBufferU16[12], tmpBufferU16[13], tmpBufferU16[14], tmpBufferU16[15],
+				tmpBufferU16[16], tmpBufferU16[17], tmpBufferU16[18], tmpBufferU16[19], tmpBufferU16[20], tmpBufferU16[21], tmpBufferU16[22], tmpBufferU16[23],
+				tmpBufferU16[24], tmpBufferU16[25], tmpBufferU16[26], tmpBufferU16[27], tmpBufferU16[28], tmpBufferU16[29], tmpBufferU16[30], tmpBufferU16[31]
+			);
+			if (pos < 32) tmpStr = tmpStr.slice(0, pos-32|0);//-(32-pos));
+			if (index < len) {
+				//fromCharCode.apply(0, tmpBufferU16 : NativeUint8Array ?  tmpBufferU16.subarray(0,pos) : tmpBufferU16.slice(0,pos));
+				tmpBufferU16[0] = tmp;
+				pos = (~tmp) >>> 31;//tmp !== -1 ? 1 : 0;
+				tmp = -1;
+				
+				if (tmpStr.length < resultingString.length) continue;
+			} else if (tmp !== -1) {
+				tmpStr += fromCharCode(tmp);
+			}
+			
+			resultingString += tmpStr;
+			tmpStr = "";
+		}
+
+		return resultingString;
+	}
+	//////////////////////////////////////////////////////////////////////////////////////
+	function encoderReplacer(nonAsciiChars){
+		// make the UTF string into a binary UTF-8 encoded string
+		var point = nonAsciiChars.charCodeAt(0)|0;
+		if (0xD800 <= point) {
+			if (point <= 0xDBFF) {
+				var nextcode = nonAsciiChars.charCodeAt(1)|0; // defaults to 0 when NaN, causing null replacement character
+				
+				if (0xDC00 <= nextcode && nextcode <= 0xDFFF) {
+					//point = ((point - 0xD800)<<10) + nextcode - 0xDC00 + 0x10000|0;
+					point = (point<<10) + nextcode - 0x35fdc00|0;
+					if (point > 0xffff)
+						return fromCharCode(
+							(0x1e/*0b11110*/<<3) | (point>>18),
+							(0x2/*0b10*/<<6) | ((point>>12)&0x3f/*0b00111111*/),
+							(0x2/*0b10*/<<6) | ((point>>6)&0x3f/*0b00111111*/),
+							(0x2/*0b10*/<<6) | (point&0x3f/*0b00111111*/)
+						);
+				} else point = 65533/*0b1111111111111101*/;//return '\xEF\xBF\xBD';//fromCharCode(0xef, 0xbf, 0xbd);
+			} else if (point <= 0xDFFF) {
+				point = 65533/*0b1111111111111101*/;//return '\xEF\xBF\xBD';//fromCharCode(0xef, 0xbf, 0xbd);
+			}
+		}
+		/*if (point <= 0x007f) return nonAsciiChars;
+		else */if (point <= 0x07ff) {
+			return fromCharCode((0x6<<5)|(point>>6), (0x2<<6)|(point&0x3f));
+		} else return fromCharCode(
+			(0xe/*0b1110*/<<4) | (point>>12),
+			(0x2/*0b10*/<<6) | ((point>>6)&0x3f/*0b00111111*/),
+			(0x2/*0b10*/<<6) | (point&0x3f/*0b00111111*/)
+		);
+	}
+	function TextEncoder(){};
+	TextEncoderPrototype["encode"] = function(inputString){
+		// 0xc0 => 0b11000000; 0xff => 0b11111111; 0xc0-0xff => 0b11xxxxxx
+		// 0x80 => 0b10000000; 0xbf => 0b10111111; 0x80-0xbf => 0b10xxxxxx
+		var encodedString = inputString === void 0 ? "" : ("" + inputString), len=encodedString.length|0;
+		var result=new patchedU8Array((len << 1) + 8|0), tmpResult;
+		var i=0, pos=0, point=0, nextcode=0;
+		var upgradededArraySize=!NativeUint8Array; // normal arrays are auto-expanding
+		for (i=0; i<len; i=i+1|0, pos=pos+1|0) {
+			point = encodedString.charCodeAt(i)|0;
+			if (point <= 0x007f) {
+				result[pos] = point;
+			} else if (point <= 0x07ff) {
+				result[pos] = (0x6<<5)|(point>>6);
+				result[pos=pos+1|0] = (0x2<<6)|(point&0x3f);
+			} else {
+				widenCheck: {
+					if (0xD800 <= point) {
+						if (point <= 0xDBFF) {
+							nextcode = encodedString.charCodeAt(i=i+1|0)|0; // defaults to 0 when NaN, causing null replacement character
+							
+							if (0xDC00 <= nextcode && nextcode <= 0xDFFF) {
+								//point = ((point - 0xD800)<<10) + nextcode - 0xDC00 + 0x10000|0;
+								point = (point<<10) + nextcode - 0x35fdc00|0;
+								if (point > 0xffff) {
+									result[pos] = (0x1e/*0b11110*/<<3) | (point>>18);
+									result[pos=pos+1|0] = (0x2/*0b10*/<<6) | ((point>>12)&0x3f/*0b00111111*/);
+									result[pos=pos+1|0] = (0x2/*0b10*/<<6) | ((point>>6)&0x3f/*0b00111111*/);
+									result[pos=pos+1|0] = (0x2/*0b10*/<<6) | (point&0x3f/*0b00111111*/);
+									continue;
+								}
+								break widenCheck;
+							}
+							point = 65533/*0b1111111111111101*/;//return '\xEF\xBF\xBD';//fromCharCode(0xef, 0xbf, 0xbd);
+						} else if (point <= 0xDFFF) {
+							point = 65533/*0b1111111111111101*/;//return '\xEF\xBF\xBD';//fromCharCode(0xef, 0xbf, 0xbd);
+						}
+					}
+					if (!upgradededArraySize && (i << 1) < pos && (i << 1) < (pos - 7|0)) {
+						upgradededArraySize = true;
+						tmpResult = new patchedU8Array(len * 3);
+						tmpResult.set( result );
+						result = tmpResult;
+					}
+				}
+				result[pos] = (0xe/*0b1110*/<<4) | (point>>12);
+				result[pos=pos+1|0] =(0x2/*0b10*/<<6) | ((point>>6)&0x3f/*0b00111111*/);
+				result[pos=pos+1|0] =(0x2/*0b10*/<<6) | (point&0x3f/*0b00111111*/);
+			}
+		}
+		return NativeUint8Array ? result.subarray(0, pos) : result.slice(0, pos);
+	};
+	function polyfill_encodeInto(inputString, u8Arr) {
+		var encodedString = inputString === void 0 ?  "" : ("" + inputString).replace(encoderRegexp, encoderReplacer);
+		var len=encodedString.length|0, i=0, char=0, read=0, u8ArrLen = u8Arr.length|0, inputLength=inputString.length|0;
+		if (u8ArrLen < len) len=u8ArrLen;
+		putChars: {
+			for (; i<len; i=i+1|0) {
+				char = encodedString.charCodeAt(i) |0;
+				switch(char >> 4) {
+					case 0:
+					case 1:
+					case 2:
+					case 3:
+					case 4:
+					case 5:
+					case 6:
+					case 7:
+						read = read + 1|0;
+						// extension points:
+					case 8:
+					case 9:
+					case 10:
+					case 11:
+						break;
+					case 12:
+					case 13:
+						if ((i+1|0) < u8ArrLen) {
+							read = read + 1|0;
+							break;
+						}
+					case 14:
+						if ((i+2|0) < u8ArrLen) {
+							//if (!(char === 0xEF && encodedString.substr(i+1|0,2) === "\xBF\xBD"))
+							read = read + 1|0;
+							break;
+						}
+					case 15:
+						if ((i+3|0) < u8ArrLen) {
+							read = read + 1|0;
+							break;
+						}
+					default:
+						break putChars;
+				}
+				//read = read + ((char >> 6) !== 2) |0;
+				u8Arr[i] = char;
+			}
+		}
+		return {"written": i, "read": inputLength < read ? inputLength : read};
+		// 0xc0 => 0b11000000; 0xff => 0b11111111; 0xc0-0xff => 0b11xxxxxx
+		// 0x80 => 0b10000000; 0xbf => 0b10111111; 0x80-0xbf => 0b10xxxxxx
+		/*var encodedString = typeof inputString == "string" ? inputString : inputString === void 0 ?  "" : "" + inputString;
+		var encodedLen = encodedString.length|0, u8LenLeft=u8Arr.length|0;
+		var i=-1, read=-1, code=0, point=0, nextcode=0;
+		tryFast: if (2 < encodedLen && encodedLen < (u8LenLeft >> 1)) {
+			// Skip the normal checks because we can almost certainly fit the string inside the existing buffer
+			while (1) {		// make the UTF string into a binary UTF-8 encoded string
+				point = encodedString.charCodeAt(read = read + 1|0)|0;
+				
+				if (point <= 0x007f) {
+					if (point === 0 && encodedLen <= read) {
+						read = read - 1|0;
+						break; // we have reached the end of the string
+					}
+					u8Arr[i=i+1|0] = point;
+				} else if (point <= 0x07ff) {
+					u8Arr[i=i+1|0] = (0x6<<5)|(point>>6);
+					u8Arr[i=i+1|0] = (0x2<<6)|(point&0x3f);
+				} else {
+					if (0xD800 <= point && point <= 0xDBFF) {
+						nextcode = encodedString.charCodeAt(read)|0; // defaults to 0 when NaN, causing null replacement character
+						
+						if (0xDC00 <= nextcode && nextcode <= 0xDFFF) {
+							read = read + 1|0;
+							//point = ((point - 0xD800)<<10) + nextcode - 0xDC00 + 0x10000|0;
+							point = (point<<10) + nextcode - 0x35fdc00|0;
+							if (point > 0xffff) {
+								u8Arr[i=i+1|0] = (0x1e<<3) | (point>>18);
+								u8Arr[i=i+1|0] = (0x2<<6) | ((point>>12)&0x3f);
+								u8Arr[i=i+1|0] = (0x2<<6) | ((point>>6)&0x3f);
+								u8Arr[i=i+1|0] = (0x2<<6) | (point&0x3f);
+								continue;
+							}
+						} else if (nextcode === 0 && encodedLen <= read) {
+							break; // we have reached the end of the string
+						} else {
+							point = 65533;//0b1111111111111101; // invalid replacement character
+						}
+					}
+					u8Arr[i=i+1|0] = (0xe<<4) | (point>>12);
+					u8Arr[i=i+1|0] = (0x2<<6) | ((point>>6)&0x3f);
+					u8Arr[i=i+1|0] = (0x2<<6) | (point&0x3f);
+					if (u8LenLeft < (i + ((encodedLen - read) << 1)|0)) {
+						// These 3x chars are the only way to inflate the size to 3x
+						u8LenLeft = u8LenLeft - i|0;
+						break tryFast;
+					}
+				}
+			}
+			u8LenLeft = 0; // skip the next for-loop 
+		}
+		
+		
+		for (; 0 < u8LenLeft; ) {		// make the UTF string into a binary UTF-8 encoded string
+			point = encodedString.charCodeAt(read = read + 1|0)|0;
+			
+			if (point <= 0x007f) {
+				if (point === 0 && encodedLen <= read) {
+					read = read - 1|0;
+					break; // we have reached the end of the string
+				}
+				u8LenLeft = u8LenLeft - 1|0;
+				u8Arr[i=i+1|0] = point;
+			} else if (point <= 0x07ff) {
+				u8LenLeft = u8LenLeft - 2|0;
+				if (0 <= u8LenLeft) {
+					u8Arr[i=i+1|0] = (0x6<<5)|(point>>6);
+					u8Arr[i=i+1|0] = (0x2<<6)|(point&0x3f);
+				}
+			} else {
+				if (0xD800 <= point && point <= 0xDBFF) {
+					nextcode = encodedString.charCodeAt(read = read + 1|0)|0; // defaults to 0 when NaN, causing null replacement character
+					
+					if (0xDC00 <= nextcode) {
+						if (nextcode <= 0xDFFF) {
+							read = read + 1|0;
+							//point = ((point - 0xD800)<<10) + nextcode - 0xDC00 + 0x10000|0;
+							point = (point<<10) + nextcode - 0x35fdc00|0;
+							if (point > 0xffff) {
+								u8LenLeft = u8LenLeft - 4|0;
+								if (0 <= u8LenLeft) {
+									u8Arr[i=i+1|0] = (0x1e<<3) | (point>>18);
+									u8Arr[i=i+1|0] = (0x2<<6) | ((point>>12)&0x3f);
+									u8Arr[i=i+1|0] = (0x2<<6) | ((point>>6)&0x3f);
+									u8Arr[i=i+1|0] = (0x2<<6) | (point&0x3f);
+								}
+								continue;
+							}
+						} else if (point <= 0xDFFF) {
+							point = 65533/*0b1111111111111101*\/;//return '\xEF\xBF\xBD';//fromCharCode(0xef, 0xbf, 0xbd);
+						}
+					} else if (nextcode === 0 && encodedLen <= read) {
+						break; // we have reached the end of the string
+					} else {
+						point = 65533;//0b1111111111111101; // invalid replacement character
+					}
+				}
+				u8LenLeft = u8LenLeft - 3|0;
+				if (0 <= u8LenLeft) {
+					u8Arr[i=i+1|0] = (0xe<<<4) | (point>>12);
+					u8Arr[i=i+1|0] = (0x2<<6) | ((point>>6)&0x3f);
+					u8Arr[i=i+1|0] = (0x2<<6) | (point&0x3f);
+				}
+			}
+		} 
+		return {"read": read < 0 ? 0 : u8LenLeft < 0 ? read : read+1|0, "written": i < 0 ? 0 : i+1|0};*/
+	};
+	if (ENCODEINTO_BUILD) {
+		TextEncoderPrototype["encodeInto"] = polyfill_encodeInto;
+	}
+	
+	if (!GlobalTextEncoder) {
+		window["TextDecoder"] = TextDecoder;
+		window["TextEncoder"] = TextEncoder;
+	} else if (ENCODEINTO_BUILD && !(globalTextEncoderPrototype = GlobalTextEncoder["prototype"])["encodeInto"]) {
+		globalTextEncoderInstance = new GlobalTextEncoder;
+		globalTextEncoderPrototype["encodeInto"] = function(string, u8arr) {
+			// Unfortunately, there's no way I can think of to quickly extract the number of bits written and the number of bytes read and such
+			var strLen = string.length|0, u8Len = u8arr.length|0;
+			if (strLen < (u8Len >> 1)) { // in most circumstances, this means its safe. there are still edge-cases which are possible
+				// in many circumstances, we can use the faster native TextEncoder
+				var res8 = globalTextEncoderInstance["encode"](string);
+				var res8Len = res8.length|0;
+				if (res8Len < u8Len) { // if we dont have to worry about read/written
+					u8arr.set( res8 ); // every browser that supports TextEncoder also supports typedarray.prototype.set
+					return {
+						"read": strLen,
+						"written": res8.length|0
+					};
+				}
+			}
+			return polyfill_encodeInto(string, u8arr);
+		};
+	}
+})(typeof global == "" + void 0 ? typeof self == "" + void 0 ? this : self : global);
+}
+
+/* Blob.js
+ * A Blob, File, FileReader & URL implementation.
+ * 2019-04-19
+ *
+ * By Eli Grey, http://eligrey.com
+ * By Jimmy Wärting, https://github.com/jimmywarting
+ * License: MIT
+ *   See https://github.com/eligrey/Blob.js/blob/master/LICENSE.md
+ */
+
+;(function () {
+  var global = typeof window === 'object'
+      ? window : typeof self === 'object'
+      ? self : this
+
+  var BlobBuilder = global.BlobBuilder
+    || global.WebKitBlobBuilder
+    || global.MSBlobBuilder
+    || global.MozBlobBuilder
+
+  global.URL = global.URL || global.webkitURL || function (href, a) {
+  	a = document.createElement('a')
+  	a.href = href
+  	return a
+  }
+
+  var origBlob = global.Blob
+  var createObjectURL = URL.createObjectURL
+  var revokeObjectURL = URL.revokeObjectURL
+  var strTag = global.Symbol && global.Symbol.toStringTag
+  var blobSupported = false
+  var blobSupportsArrayBufferView = false
+  var arrayBufferSupported = !!global.ArrayBuffer
+  var blobBuilderSupported = BlobBuilder
+    && BlobBuilder.prototype.append
+    && BlobBuilder.prototype.getBlob
+
+  try {
+    // Check if Blob constructor is supported
+    blobSupported = new Blob(['ä']).size === 2
+
+    // Check if Blob constructor supports ArrayBufferViews
+    // Fails in Safari 6, so we need to map to ArrayBuffers there.
+    blobSupportsArrayBufferView = new Blob([new Uint8Array([1, 2])]).size === 2
+  } catch (e) {}
+
+  /**
+   * Helper function that maps ArrayBufferViews to ArrayBuffers
+   * Used by BlobBuilder constructor and old browsers that didn't
+   * support it in the Blob constructor.
+   */
+  function mapArrayBufferViews (ary) {
+    return ary.map(function (chunk) {
+      if (chunk.buffer instanceof ArrayBuffer) {
+        var buf = chunk.buffer
+
+        // if this is a subarray, make a copy so we only
+        // include the subarray region from the underlying buffer
+        if (chunk.byteLength !== buf.byteLength) {
+          var copy = new Uint8Array(chunk.byteLength)
+          copy.set(new Uint8Array(buf, chunk.byteOffset, chunk.byteLength))
+          buf = copy.buffer
+        }
+
+        return buf
+      }
+
+      return chunk
+    })
+  }
+
+  function BlobBuilderConstructor (ary, options) {
+    options = options || {}
+
+    var bb = new BlobBuilder()
+    mapArrayBufferViews(ary).forEach(function (part) {
+      bb.append(part)
+    })
+
+    return options.type ? bb.getBlob(options.type) : bb.getBlob()
+  }
+
+  function BlobConstructor (ary, options) {
+    return new origBlob(mapArrayBufferViews(ary), options || {})
+  }
+
+  if (global.Blob) {
+    BlobBuilderConstructor.prototype = Blob.prototype
+    BlobConstructor.prototype = Blob.prototype
+  }
+
+
+
+  /********************************************************/
+  /*               String Encoder fallback                */
+  /********************************************************/
+  function stringEncode (string) {
+    var pos = 0
+    var len = string.length
+    var Arr = global.Uint8Array || Array // Use byte array when possible
+
+    var at = 0  // output position
+    var tlen = Math.max(32, len + (len >> 1) + 7)  // 1.5x size
+    var target = new Arr((tlen >> 3) << 3)  // ... but at 8 byte offset
+
+    while (pos < len) {
+      var value = string.charCodeAt(pos++)
+      if (value >= 0xd800 && value <= 0xdbff) {
+        // high surrogate
+        if (pos < len) {
+          var extra = string.charCodeAt(pos)
+          if ((extra & 0xfc00) === 0xdc00) {
+            ++pos
+            value = ((value & 0x3ff) << 10) + (extra & 0x3ff) + 0x10000
+          }
+        }
+        if (value >= 0xd800 && value <= 0xdbff) {
+          continue  // drop lone surrogate
+        }
+      }
+
+      // expand the buffer if we couldn't write 4 bytes
+      if (at + 4 > target.length) {
+        tlen += 8  // minimum extra
+        tlen *= (1.0 + (pos / string.length) * 2)  // take 2x the remaining
+        tlen = (tlen >> 3) << 3  // 8 byte offset
+
+        var update = new Uint8Array(tlen)
+        update.set(target)
+        target = update
+      }
+
+      if ((value & 0xffffff80) === 0) {  // 1-byte
+        target[at++] = value  // ASCII
+        continue
+      } else if ((value & 0xfffff800) === 0) {  // 2-byte
+        target[at++] = ((value >> 6) & 0x1f) | 0xc0
+      } else if ((value & 0xffff0000) === 0) {  // 3-byte
+        target[at++] = ((value >> 12) & 0x0f) | 0xe0
+        target[at++] = ((value >> 6) & 0x3f) | 0x80
+      } else if ((value & 0xffe00000) === 0) {  // 4-byte
+        target[at++] = ((value >> 18) & 0x07) | 0xf0
+        target[at++] = ((value >> 12) & 0x3f) | 0x80
+        target[at++] = ((value >> 6) & 0x3f) | 0x80
+      } else {
+        // FIXME: do we care
+        continue
+      }
+
+      target[at++] = (value & 0x3f) | 0x80
+    }
+
+    return target.slice(0, at)
+  }
+
+  /********************************************************/
+  /*               String Decoder fallback                */
+  /********************************************************/
+  function stringDecode (buf) {
+    var end = buf.length
+    var res = []
+
+    var i = 0
+    while (i < end) {
+      var firstByte = buf[i]
+      var codePoint = null
+      var bytesPerSequence = (firstByte > 0xEF) ? 4
+        : (firstByte > 0xDF) ? 3
+          : (firstByte > 0xBF) ? 2
+            : 1
+
+      if (i + bytesPerSequence <= end) {
+        var secondByte, thirdByte, fourthByte, tempCodePoint
+
+        switch (bytesPerSequence) {
+          case 1:
+            if (firstByte < 0x80) {
+              codePoint = firstByte
+            }
+            break
+          case 2:
+            secondByte = buf[i + 1]
+            if ((secondByte & 0xC0) === 0x80) {
+              tempCodePoint = (firstByte & 0x1F) << 0x6 | (secondByte & 0x3F)
+              if (tempCodePoint > 0x7F) {
+                codePoint = tempCodePoint
+              }
+            }
+            break
+          case 3:
+            secondByte = buf[i + 1]
+            thirdByte = buf[i + 2]
+            if ((secondByte & 0xC0) === 0x80 && (thirdByte & 0xC0) === 0x80) {
+              tempCodePoint = (firstByte & 0xF) << 0xC | (secondByte & 0x3F) << 0x6 | (thirdByte & 0x3F)
+              if (tempCodePoint > 0x7FF && (tempCodePoint < 0xD800 || tempCodePoint > 0xDFFF)) {
+                codePoint = tempCodePoint
+              }
+            }
+            break
+          case 4:
+            secondByte = buf[i + 1]
+            thirdByte = buf[i + 2]
+            fourthByte = buf[i + 3]
+            if ((secondByte & 0xC0) === 0x80 && (thirdByte & 0xC0) === 0x80 && (fourthByte & 0xC0) === 0x80) {
+              tempCodePoint = (firstByte & 0xF) << 0x12 | (secondByte & 0x3F) << 0xC | (thirdByte & 0x3F) << 0x6 | (fourthByte & 0x3F)
+              if (tempCodePoint > 0xFFFF && tempCodePoint < 0x110000) {
+                codePoint = tempCodePoint
+              }
+            }
+        }
+      }
+
+      if (codePoint === null) {
+        // we did not generate a valid codePoint so insert a
+        // replacement char (U+FFFD) and advance only 1 byte
+        codePoint = 0xFFFD
+        bytesPerSequence = 1
+      } else if (codePoint > 0xFFFF) {
+        // encode to utf16 (surrogate pair dance)
+        codePoint -= 0x10000
+        res.push(codePoint >>> 10 & 0x3FF | 0xD800)
+        codePoint = 0xDC00 | codePoint & 0x3FF
+      }
+
+      res.push(codePoint)
+      i += bytesPerSequence
+    }
+
+    var len = res.length
+    var str = ''
+    var i = 0
+
+    while (i < len) {
+      str += String.fromCharCode.apply(String, res.slice(i, i += 0x1000))
+    }
+
+    return str
+  }
+
+  // string -> buffer
+  var textEncode = typeof TextEncoder === 'function'
+    ? TextEncoder.prototype.encode.bind(new TextEncoder())
+    : stringEncode
+
+  // buffer -> string
+  var textDecode = typeof TextDecoder === 'function'
+    ? TextDecoder.prototype.decode.bind(new TextDecoder())
+    : stringDecode
+
+  function FakeBlobBuilder () {
+    function isDataView (obj) {
+      return obj && DataView.prototype.isPrototypeOf(obj)
+    }
+    function bufferClone (buf) {
+      var view = new Array(buf.byteLength)
+      var array = new Uint8Array(buf)
+      var i = view.length
+      while (i--) {
+        view[i] = array[i]
+      }
+      return view
+    }
+    function array2base64 (input) {
+      var byteToCharMap = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/='
+
+      var output = []
+
+      for (var i = 0; i < input.length; i += 3) {
+        var byte1 = input[i]
+        var haveByte2 = i + 1 < input.length
+        var byte2 = haveByte2 ? input[i + 1] : 0
+        var haveByte3 = i + 2 < input.length
+        var byte3 = haveByte3 ? input[i + 2] : 0
+
+        var outByte1 = byte1 >> 2
+        var outByte2 = ((byte1 & 0x03) << 4) | (byte2 >> 4)
+        var outByte3 = ((byte2 & 0x0F) << 2) | (byte3 >> 6)
+        var outByte4 = byte3 & 0x3F
+
+        if (!haveByte3) {
+          outByte4 = 64
+
+          if (!haveByte2) {
+            outByte3 = 64
+          }
+        }
+
+        output.push(
+          byteToCharMap[outByte1], byteToCharMap[outByte2],
+          byteToCharMap[outByte3], byteToCharMap[outByte4]
+        )
+      }
+
+      return output.join('')
+    }
+
+    var create = Object.create || function (a) {
+      function c () {}
+      c.prototype = a
+      return new c()
+    }
+
+    if (arrayBufferSupported) {
+      var viewClasses = [
+        '[object Int8Array]',
+        '[object Uint8Array]',
+        '[object Uint8ClampedArray]',
+        '[object Int16Array]',
+        '[object Uint16Array]',
+        '[object Int32Array]',
+        '[object Uint32Array]',
+        '[object Float32Array]',
+        '[object Float64Array]'
+      ]
+
+      var isArrayBufferView = ArrayBuffer.isView || function (obj) {
+        return obj && viewClasses.indexOf(Object.prototype.toString.call(obj)) > -1
+      }
+    }
+
+    function concatTypedarrays (chunks) {
+      var size = 0
+      var i = chunks.length, l
+      while (i--) { size += chunks[i].length }
+      var b = new Uint8Array(size)
+      var offset = 0
+      for (i = 0, l = chunks.length; i < l; i++) {
+        var chunk = chunks[i]
+        b.set(chunk, offset)
+        offset += chunk.byteLength || chunk.length
+      }
+
+      return b
+    }
+
+    /********************************************************/
+    /*                   Blob constructor                   */
+    /********************************************************/
+    function Blob (chunks, opts) {
+      chunks = chunks || []
+      opts = opts == null ? {} : opts
+      for (var i = 0, len = chunks.length; i < len; i++) {
+        var chunk = chunks[i]
+        if (chunk instanceof Blob) {
+          chunks[i] = chunk._buffer
+        } else if (typeof chunk === 'string') {
+          chunks[i] = textEncode(chunk)
+        } else if (arrayBufferSupported && (ArrayBuffer.prototype.isPrototypeOf(chunk) || isArrayBufferView(chunk))) {
+          chunks[i] = bufferClone(chunk)
+        } else if (arrayBufferSupported && isDataView(chunk)) {
+          chunks[i] = bufferClone(chunk.buffer)
+        } else {
+          chunks[i] = textEncode(String(chunk))
+        }
+      }
+
+      this._buffer = global.Uint8Array
+        ? concatTypedarrays(chunks)
+        : [].concat.apply([], chunks)
+      this.size = this._buffer.length
+
+      this.type = opts.type || ''
+      if (/[^\u0020-\u007E]/.test(this.type)) {
+        this.type = ''
+      } else {
+        this.type = this.type.toLowerCase()
+      }
+    }
+
+    Blob.prototype.arrayBuffer = function () {
+      // edbrowse: an ArrayBuffer as promised, not the Uint8Array itself
+      return Promise.resolve(Uint8Array.from(this._buffer).buffer)
+    }
+
+    Blob.prototype.text = function () {
+      return Promise.resolve(textDecode(this._buffer))
+    }
+
+    // edbrowse: the bytes as a Uint8Array
+    Blob.prototype.bytes = function () {
+      return Promise.resolve(Uint8Array.from(this._buffer))
+    }
+
+    Blob.prototype.slice = function (start, end, type) {
+      var slice = this._buffer.slice(start || 0, end || this._buffer.length)
+      return new Blob([slice], {type: type})
+    }
+
+    Blob.prototype.toString = function () {
+      return '[object Blob]'
+    }
+
+    /********************************************************/
+    /*                   File constructor                   */
+    /********************************************************/
+    function File (chunks, name, opts) {
+      opts = opts || {}
+      var a = Blob.call(this, chunks, opts) || this
+      a.name = name.replace(/\//g, ':')
+      a.lastModifiedDate = opts.lastModified ? new Date(opts.lastModified) : new Date()
+      a.lastModified = +a.lastModifiedDate
+
+      return a
+    }
+
+    File.prototype = create(Blob.prototype)
+    File.prototype.constructor = File
+
+    if (Object.setPrototypeOf) {
+      Object.setPrototypeOf(File, Blob)
+    } else {
+      try { File.__proto__ = Blob } catch (e) {}
+    }
+
+    File.prototype.toString = function () {
+      return '[object File]'
+    }
+
+    /********************************************************/
+    /*                FileReader constructor                */
+    /********************************************************/
+    function FileReader () {
+    	if (!(this instanceof FileReader)) {
+        throw new TypeError("Failed to construct 'FileReader': Please use the 'new' operator, this DOM object constructor cannot be called as a function.")
+      }
+
+    	// edbrowse: the listeners are kept here, not in a document fragment,
+    	// so that the event has this reader as its target.
+    	// reader.onload = function(e) { use(e.target.result) } is the usual way.
+    	var listeners = {}
+    	this.addEventListener = function (type, f) {
+    		var l = listeners[type] || (listeners[type] = [])
+    		if (f && l.indexOf(f) < 0) l.push(f)
+    	}
+    	this.removeEventListener = function (type, f) {
+    		var l = listeners[type], i = l ? l.indexOf(f) : -1
+    		if (i >= 0) l.splice(i, 1)
+    	}
+    	this.dispatchEvent = function (evt) {
+    		evt.target = evt.currentTarget = this
+    		var local = this['on' + evt.type]
+    		if (typeof local === 'function') local.call(this, evt)
+    		var l = (listeners[evt.type] || []).slice()
+    		for (var i = 0; i < l.length; ++i) {
+    			if (typeof l[i] === 'function') l[i].call(this, evt)
+    			else l[i].handleEvent(evt)
+    		}
+    		return true
+    	}
+    }
+
+    function _read (fr, blob, kind) {
+    	if (!(blob instanceof Blob)) {
+        throw new TypeError("Failed to execute '" + kind + "' on 'FileReader': parameter 1 is not of type 'Blob'.")
+      }
+
+    	fr.result = ''
+
+    	setTimeout(function () {
+    		this.readyState = FileReader.LOADING
+    		fr.dispatchEvent(new Event('load'))
+    		fr.dispatchEvent(new Event('loadend'))
+    	})
+    }
+
+    FileReader.EMPTY = 0
+    FileReader.LOADING = 1
+    FileReader.DONE = 2
+    FileReader.prototype.error = null
+    FileReader.prototype.onabort = null
+    FileReader.prototype.onerror = null
+    FileReader.prototype.onload = null
+    FileReader.prototype.onloadend = null
+    FileReader.prototype.onloadstart = null
+    FileReader.prototype.onprogress = null
+
+    FileReader.prototype.readAsDataURL = function (blob) {
+    	_read(this, blob, 'readAsDataURL')
+    	this.result = 'data:' + blob.type + ';base64,' + array2base64(blob._buffer)
+    }
+
+    FileReader.prototype.readAsText = function (blob) {
+    	_read(this, blob, 'readAsText')
+    	this.result = textDecode(blob._buffer)
+    }
+
+    FileReader.prototype.readAsArrayBuffer = function (blob) {
+      _read(this, blob, 'readAsText')
+      // edbrowse: just the bytes of this blob, not the whole buffer behind them
+      this.result = Uint8Array.from(blob._buffer).buffer
+    }
+
+    FileReader.prototype.abort = function () {}
+
+    /********************************************************/
+    /*                         URL                          */
+    /********************************************************/
+    URL.createObjectURL = function (blob) {
+      return blob instanceof Blob
+        ? 'data:' + blob.type + ';base64,' + array2base64(blob._buffer)
+        : createObjectURL.call(URL, blob)
+    }
+
+    URL.revokeObjectURL = function (url) {
+      revokeObjectURL && revokeObjectURL.call(URL, url)
+    }
+
+    /********************************************************/
+    /*                         XHR                          */
+    /********************************************************/
+    var _send = global.XMLHttpRequest && global.XMLHttpRequest.prototype.send
+    if (_send) {
+      XMLHttpRequest.prototype.send = function (data) {
+        if (data instanceof Blob) {
+          this.setRequestHeader('Content-Type', data.type)
+          _send.call(this, textDecode(data._buffer))
+        } else {
+          _send.call(this, data)
+        }
+      }
+    }
+
+    global.FileReader = FileReader
+    global.File = File
+    global.Blob = Blob
+  }
+
+  function fixFileAndXHR () {
+    var isIE = !!global.ActiveXObject || (
+      '-ms-scroll-limit' in document.documentElement.style &&
+      '-ms-ime-align' in document.documentElement.style
+    )
+
+    // Monkey patched
+    // IE don't set Content-Type header on XHR whose body is a typed Blob
+    // https://developer.microsoft.com/en-us/microsoft-edge/platform/issues/6047383
+    var _send = global.XMLHttpRequest && global.XMLHttpRequest.prototype.send
+    if (isIE && _send) {
+      XMLHttpRequest.prototype.send = function (data) {
+        if (data instanceof Blob) {
+          this.setRequestHeader('Content-Type', data.type)
+          _send.call(this, data)
+        } else {
+          _send.call(this, data)
+        }
+      }
+    }
+
+    try {
+      new File([], '')
+    } catch (e) {
+      try {
+        var klass = new Function('class File extends Blob {' +
+          'constructor(chunks, name, opts) {' +
+            'opts = opts || {};' +
+            'super(chunks, opts || {});' +
+            'this.name = name.replace(/\//g, ":");' +
+            'this.lastModifiedDate = opts.lastModified ? new Date(opts.lastModified) : new Date();' +
+            'this.lastModified = +this.lastModifiedDate;' +
+          '}};' +
+          'return new File([], ""), File'
+        )()
+        global.File = klass
+      } catch (e) {
+        var klass = function (b, d, c) {
+          var blob = new Blob(b, c)
+          var t = c && void 0 !== c.lastModified ? new Date(c.lastModified) : new Date()
+
+          blob.name = d.replace(/\//g, ':')
+          blob.lastModifiedDate = t
+          blob.lastModified = +t
+          blob.toString = function () {
+            return '[object File]'
+          }
+
+          if (strTag) {
+            blob[strTag] = 'File'
+          }
+
+          return blob
+        }
+        global.File = klass
+      }
+    }
+  }
+
+  if (blobSupported) {
+    fixFileAndXHR()
+    global.Blob = blobSupportsArrayBufferView ? global.Blob : BlobConstructor
+  } else if (blobBuilderSupported) {
+    fixFileAndXHR()
+    global.Blob = BlobBuilderConstructor
+  } else {
+    FakeBlobBuilder()
+  }
+
+  if (strTag) {
+    File.prototype[strTag] = 'File'
+    Blob.prototype[strTag] = 'Blob'
+    FileReader.prototype[strTag] = 'FileReader'
+  }
+
+  var blob = global.Blob.prototype
+  var stream
+
+  function promisify(obj) {
+    return new Promise(function(resolve, reject) {
+      obj.onload =
+      obj.onerror = function(evt) {
+        obj.onload =
+        obj.onerror = null
+
+        evt.type === 'load'
+          ? resolve(obj.result || obj)
+          : reject(new Error('Failed to read the blob/file'))
+      }
+    })
+  }
+
+
+  // edbrowse: the whole blob as one chunk
+  stream = function stream() {
+    var blob = this
+    return new ReadableStream({
+      type: 'bytes',
+      pull: function (controller) {
+        return blob.arrayBuffer().then(function (buffer) {
+          if (buffer.byteLength) controller.enqueue(new Uint8Array(buffer))
+          controller.close()
+        })
+      }
+    })
+  }
+
+  if (!blob.arrayBuffer) {
+    blob.arrayBuffer = function arrayBuffer() {
+      var fr = new FileReader()
+      fr.readAsArrayBuffer(this)
+      return promisify(fr)
+    }
+  }
+
+  if (!blob.text) {
+    blob.text = function text() {
+      var fr = new FileReader()
+      fr.readAsText(this)
+      return promisify(fr)
+    }
+  }
+
+  if (!blob.stream) {
+    blob.stream = stream
+  }
+})();
+
+/**!
+ * url-search-params-polyfill
+ *
+ * @author Jerry Bendy (https://github.com/jerrybendy)
+ * @licence MIT
+ */
+
+(function(self) {
+    'use strict';
+
+    var nativeURLSearchParams = (function() {
+            // #41 Fix issue in RN
+            try {
+                if (self.URLSearchParams && (new self.URLSearchParams('foo=bar')).get('foo') === 'bar') {
+                    return self.URLSearchParams;
+                }
+            } catch (e) {}
+            return null;
+        })(),
+        isSupportObjectConstructor = nativeURLSearchParams && (new nativeURLSearchParams({a: 1})).toString() === 'a=1',
+        // There is a bug in safari 10.1 (and earlier) that incorrectly decodes `%2B` as an empty space and not a plus.
+        decodesPlusesCorrectly = nativeURLSearchParams && (new nativeURLSearchParams('s=%2B').get('s') === '+'),
+        __URLSearchParams__ = "__URLSearchParams__",
+        // Fix bug in Edge which cannot encode ' &' correctly
+        encodesAmpersandsCorrectly = nativeURLSearchParams ? (function() {
+            var ampersandTest = new nativeURLSearchParams();
+            ampersandTest.append('s', ' &');
+            return ampersandTest.toString() === 's=+%26';
+        })() : true,
+        prototype = URLSearchParamsPolyfill.prototype,
+        iterable = !!(self.Symbol && self.Symbol.iterator);
+
+    if (nativeURLSearchParams && isSupportObjectConstructor && decodesPlusesCorrectly && encodesAmpersandsCorrectly) {
+        return;
+    }
+
+
+    /**
+     * Make a URLSearchParams instance
+     *
+     * @param {object|string|URLSearchParams} search
+     * @constructor
+     */
+    function URLSearchParamsPolyfill(search) {
+        search = search || "";
+
+        // support construct object with another URLSearchParams instance
+        if (search instanceof URLSearchParams || search instanceof URLSearchParamsPolyfill) {
+            search = search.toString();
+        }
+        this [__URLSearchParams__] = parseToDict(search);
+    }
+
+
+    /**
+     * Appends a specified key/value pair as a new search parameter.
+     *
+     * @param {string} name
+     * @param {string} value
+     */
+    prototype.append = function(name, value) {
+        appendTo(this [__URLSearchParams__], name, value);
+    };
+
+    /**
+     * Deletes the given search parameter, and its associated value,
+     * from the list of all search parameters.
+     *
+     * @param {string} name
+     */
+    prototype['delete'] = function(name) {
+        delete this [__URLSearchParams__] [name];
+    };
+
+    /**
+     * Returns the first value associated to the given search parameter.
+     *
+     * @param {string} name
+     * @returns {string|null}
+     */
+    prototype.get = function(name) {
+        var dict = this [__URLSearchParams__];
+        return this.has(name) ? dict[name][0] : null;
+    };
+
+    /**
+     * Returns all the values association with a given search parameter.
+     *
+     * @param {string} name
+     * @returns {Array}
+     */
+    prototype.getAll = function(name) {
+        var dict = this [__URLSearchParams__];
+        return this.has(name) ? dict [name].slice(0) : [];
+    };
+
+    /**
+     * Returns a Boolean indicating if such a search parameter exists.
+     *
+     * @param {string} name
+     * @returns {boolean}
+     */
+    prototype.has = function(name) {
+        return hasOwnProperty(this [__URLSearchParams__], name);
+    };
+
+    /**
+     * Sets the value associated to a given search parameter to
+     * the given value. If there were several values, delete the
+     * others.
+     *
+     * @param {string} name
+     * @param {string} value
+     */
+    prototype.set = function set(name, value) {
+        this [__URLSearchParams__][name] = ['' + value];
+    };
+
+    /**
+     * Returns a string containg a query string suitable for use in a URL.
+     *
+     * @returns {string}
+     */
+    prototype.toString = function() {
+        var dict = this[__URLSearchParams__], query = [], i, key, name, value;
+        for (key in dict) {
+            name = encode(key);
+            for (i = 0, value = dict[key]; i < value.length; i++) {
+                query.push(name + '=' + encode(value[i]));
+            }
+        }
+        return query.join('&');
+    };
+
+    // There is a bug in Safari 10.1 and `Proxy`ing it is not enough.
+    var forSureUsePolyfill = !decodesPlusesCorrectly;
+    var useProxy = (!forSureUsePolyfill && nativeURLSearchParams && !isSupportObjectConstructor && self.Proxy);
+    var propValue; 
+    if (useProxy) {
+        // Safari 10.0 doesn't support Proxy, so it won't extend URLSearchParams on safari 10.0
+        propValue = new Proxy(nativeURLSearchParams, {
+            construct: function (target, args) {
+                return new target((new URLSearchParamsPolyfill(args[0]).toString()));
+            }
+        })
+        // Chrome <=60 .toString() on a function proxy got error "Function.prototype.toString is not generic"
+        propValue.toString = Function.prototype.toString.bind(URLSearchParamsPolyfill);
+    } else {
+        propValue = URLSearchParamsPolyfill;
+    }
+    /*
+     * Apply polifill to global object and append other prototype into it
+     */
+    // edbrowse: changeable, as the other classes of the window are
+    Object.defineProperty(self, 'URLSearchParams', {
+        value: propValue, writable: true, configurable: true
+    });
+
+    var USPProto = self.URLSearchParams.prototype;
+
+    USPProto.polyfill = true;
+
+    /**
+     *
+     * @param {function} callback
+     * @param {object} thisArg
+     */
+    USPProto.forEach = USPProto.forEach || function(callback, thisArg) {
+        var dict = parseToDict(this.toString());
+        Object.getOwnPropertyNames(dict).forEach(function(name) {
+            dict[name].forEach(function(value) {
+                callback.call(thisArg, value, name, this);
+            }, this);
+        }, this);
+    };
+
+    /**
+     * Sort all name-value pairs
+     */
+    USPProto.sort = USPProto.sort || function() {
+        var dict = parseToDict(this.toString()), keys = [], k, i, j;
+        for (k in dict) {
+            keys.push(k);
+        }
+        keys.sort();
+
+        for (i = 0; i < keys.length; i++) {
+            this['delete'](keys[i]);
+        }
+        for (i = 0; i < keys.length; i++) {
+            var key = keys[i], values = dict[key];
+            for (j = 0; j < values.length; j++) {
+                this.append(key, values[j]);
+            }
+        }
+    };
+
+    /**
+     * Returns an iterator allowing to go through all keys of
+     * the key/value pairs contained in this object.
+     *
+     * @returns {function}
+     */
+    USPProto.keys = USPProto.keys || function() {
+        var items = [];
+        this.forEach(function(item, name) {
+            items.push(name);
+        });
+        return makeIterator(items);
+    };
+
+    /**
+     * Returns an iterator allowing to go through all values of
+     * the key/value pairs contained in this object.
+     *
+     * @returns {function}
+     */
+    USPProto.values = USPProto.values || function() {
+        var items = [];
+        this.forEach(function(item) {
+            items.push(item);
+        });
+        return makeIterator(items);
+    };
+
+    /**
+     * Returns an iterator allowing to go through all key/value
+     * pairs contained in this object.
+     *
+     * @returns {function}
+     */
+    USPProto.entries = USPProto.entries || function() {
+        var items = [];
+        this.forEach(function(item, name) {
+            items.push([name, item]);
+        });
+        return makeIterator(items);
+    };
+
+
+    if (iterable) {
+        USPProto[self.Symbol.iterator] = USPProto[self.Symbol.iterator] || USPProto.entries;
+    }
+
+
+    function encode(str) {
+        var replace = {
+            '!': '%21',
+            "'": '%27',
+            '(': '%28',
+            ')': '%29',
+            '~': '%7E',
+            '%20': '+',
+            '%00': '\x00'
+        };
+        return encodeURIComponent(str).replace(/[!'\(\)~]|%20|%00/g, function(match) {
+            return replace[match];
+        });
+    }
+
+    function decode(str) {
+        return str
+            .replace(/[ +]/g, '%20')
+            .replace(/(%[a-f0-9]{2})+/ig, function(match) {
+                return decodeURIComponent(match);
+            });
+    }
+
+    function makeIterator(arr) {
+        var iterator = {
+            next: function() {
+                var value = arr.shift();
+                return {done: value === undefined, value: value};
+            }
+        };
+
+        if (iterable) {
+            iterator[self.Symbol.iterator] = function() {
+                return iterator;
+            };
+        }
+
+        return iterator;
+    }
+
+    function parseToDict(search) {
+        var dict = {};
+
+        if (typeof search === "object") {
+            // if `search` is an array, treat it as a sequence
+            if (isArray(search)) {
+                for (var i = 0; i < search.length; i++) {
+                    var item = search[i];
+                    if (isArray(item) && item.length === 2) {
+                        appendTo(dict, item[0], item[1]);
+                    } else {
+                        throw new TypeError("Failed to construct 'URLSearchParams': Sequence initializer must only contain pair elements");
+                    }
+                }
+
+            } else {
+                for (var key in search) {
+                    if (search.hasOwnProperty(key)) {
+                        appendTo(dict, key, search[key]);
+                    }
+                }
+            }
+
+        } else {
+            // remove first '?'
+            if (search.indexOf("?") === 0) {
+                search = search.slice(1);
+            }
+
+            var pairs = search.split("&");
+            for (var j = 0; j < pairs.length; j++) {
+                var value = pairs [j],
+                    index = value.indexOf('=');
+
+                if (-1 < index) {
+                    appendTo(dict, decode(value.slice(0, index)), decode(value.slice(index + 1)));
+
+                } else {
+                    if (value) {
+                        appendTo(dict, decode(value), '');
+                    }
+                }
+            }
+        }
+
+        return dict;
+    }
+
+    function appendTo(dict, name, value) {
+        var val = typeof value === 'string' ? value : (
+            value !== null && value !== undefined && typeof value.toString === 'function' ? value.toString() : JSON.stringify(value)
+        );
+
+        // #47 Prevent using `hasOwnProperty` as a property name
+        if (hasOwnProperty(dict, name)) {
+            dict[name].push(val);
+        } else {
+            dict[name] = [val];
+        }
+    }
+
+    function isArray(val) {
+        return !!val && '[object Array]' === Object.prototype.toString.call(val);
+    }
+
+    function hasOwnProperty(obj, prop) {
+        return Object.prototype.hasOwnProperty.call(obj, prop);
+    }
+
+})(typeof global !== 'undefined' ? global : (typeof window !== 'undefined' ? window : this));
+
+// https://raw.githubusercontent.com/jimmywarting/FormData/master/FormData.js
+// jimmy@warting.se
+// edbrowse: inside a function, so that its helpers are not properties of the window
+;(function() {
+
+/* formdata-polyfill. MIT License. Jimmy Wärting <https://jimmy.warting.se/opensource> */
+
+/* global FormData self Blob File */
+/* eslint-disable no-inner-declarations */
+
+if (typeof Blob !== 'undefined' && (typeof FormData === 'undefined' || !FormData.prototype.keys)) {
+  const global = typeof globalThis === 'object'
+    ? globalThis
+    : typeof window === 'object'
+      ? window
+      : typeof self === 'object' ? self : this
+
+  // keep a reference to native implementation
+  const _FormData = global.FormData
+
+  // To be monkey patched
+  const _sendBeacon = global.navigator && global.navigator.sendBeacon
+  // Might be a worker thread...
+  const _match = global.Element && global.Element.prototype
+
+  // Unable to patch Request/Response constructor correctly #109
+  // only way is to use ES6 class extend
+  // https://github.com/babel/babel/issues/1966
+
+  const stringTag = global.Symbol && Symbol.toStringTag
+
+  // Add missing stringTags to blob and files
+  if (stringTag) {
+    if (!Blob.prototype[stringTag]) {
+      Blob.prototype[stringTag] = 'Blob'
+    }
+
+    if ('File' in global && !File.prototype[stringTag]) {
+      File.prototype[stringTag] = 'File'
+    }
+  }
+
+  // Fix so you can construct your own File
+  try {
+    new File([], '') // eslint-disable-line
+  } catch (a) {
+    global.File = function File (b, d, c) {
+      const blob = new Blob(b, c || {})
+      const t = c && void 0 !== c.lastModified ? new Date(c.lastModified) : new Date()
+
+      Object.defineProperties(blob, {
+        name: {
+          value: d
+        },
+        lastModified: {
+          value: +t
+        },
+        toString: {
+          value () {
+            return '[object File]'
+          }
+        }
+      })
+
+      if (stringTag) {
+        Object.defineProperty(blob, stringTag, {
+          value: 'File'
+        })
+      }
+
+      return blob
+    }
+  }
+
+  function ensureArgs (args, expected) {
+    if (args.length < expected) {
+      throw new TypeError(`${expected} argument required, but only ${args.length} present.`)
+    }
+  }
+
+  /**
+   * @param {string} name
+   * @param {string | undefined} filename
+   * @returns {[string, File|string]}
+   */
+  function normalizeArgs (name, value, filename) {
+    if (value instanceof Blob) {
+      filename = filename !== undefined
+      ? String(filename + '')
+      : typeof value.name === 'string'
+      ? value.name
+      : 'blob'
+
+      if (value.name !== filename || Object.prototype.toString.call(value) === '[object Blob]') {
+        value = new File([value], filename)
+      }
+      return [String(name), value]
+    }
+    return [String(name), String(value)]
+  }
+
+  // normalize line feeds for textarea
+  // https://html.spec.whatwg.org/multipage/form-elements.html#textarea-line-break-normalisation-transformation
+  function normalizeLinefeeds (value) {
+    return value.replace(/\r?\n|\r/g, '\r\n')
+  }
+
+  /**
+   * @template T
+   * @param {ArrayLike<T>} arr
+   * @param {{ (elm: T): void; }} cb
+   */
+  function each (arr, cb) {
+    for (let i = 0; i < arr.length; i++) {
+      cb(arr[i])
+    }
+  }
+
+  const escape = str => str.replace(/\n/g, '%0A').replace(/\r/g, '%0D').replace(/"/g, '%22')
+
+  /**
+   * @implements {Iterable}
+   */
+  class FormDataPolyfill {
+    /**
+     * FormData class
+     *
+     * @param {HTMLFormElement=} form
+     */
+    constructor (form) {
+      /** @type {[string, string|File][]} */
+      this._data = []
+
+      const self = this
+      form && each(form.elements, (/** @type {HTMLInputElement} */ elm) => {
+        if (
+          !elm.name ||
+          elm.disabled ||
+          elm.type === 'submit' ||
+          elm.type === 'button' ||
+          elm.matches('form fieldset[disabled] *')
+        ) return
+
+        if (elm.type === 'file') {
+          const files = elm.files && elm.files.length
+            ? elm.files
+            : [new File([], '', { type: 'application/octet-stream' })] // #78
+
+          each(files, file => {
+            self.append(elm.name, file)
+          })
+        } else if (elm.type === 'select-multiple' || elm.type === 'select-one') {
+          each(elm.options, opt => {
+            !opt.disabled && opt.selected && self.append(elm.name, opt.value)
+          })
+        } else if (elm.type === 'checkbox' || elm.type === 'radio') {
+          if (elm.checked) self.append(elm.name, elm.value)
+        } else {
+          const value = elm.type === 'textarea' ? normalizeLinefeeds(elm.value) : elm.value
+          self.append(elm.name, value)
+        }
+      })
+    }
+
+    /**
+     * Append a field
+     *
+     * @param   {string}           name      field name
+     * @param   {string|Blob|File} value     string / blob / file
+     * @param   {string=}          filename  filename to use with blob
+     * @return  {undefined}
+     */
+    append (name, value, filename) {
+      ensureArgs(arguments, 2)
+      this._data.push(normalizeArgs(name, value, filename))
+    }
+
+    /**
+     * Delete all fields values given name
+     *
+     * @param   {string}  name  Field name
+     * @return  {undefined}
+     */
+    delete (name) {
+      ensureArgs(arguments, 1)
+      const result = []
+      name = String(name)
+
+      each(this._data, entry => {
+        entry[0] !== name && result.push(entry)
+      })
+
+      this._data = result
+    }
+
+    /**
+     * Iterate over all fields as [name, value]
+     *
+     * @return {Iterator}
+     */
+    * entries () {
+      for (var i = 0; i < this._data.length; i++) {
+        yield this._data[i]
+      }
+    }
+
+    /**
+     * Iterate over all fields
+     *
+     * @param   {Function}  callback  Executed for each item with parameters (value, name, thisArg)
+     * @param   {Object=}   thisArg   `this` context for callback function
+     */
+    forEach (callback, thisArg) {
+      ensureArgs(arguments, 1)
+      for (const [name, value] of this) {
+        callback.call(thisArg, value, name, this)
+      }
+    }
+
+    /**
+     * Return first field value given name
+     * or null if non existent
+     *
+     * @param   {string}  name      Field name
+     * @return  {string|File|null}  value Fields value
+     */
+    get (name) {
+      ensureArgs(arguments, 1)
+      const entries = this._data
+      name = String(name)
+      for (let i = 0; i < entries.length; i++) {
+        if (entries[i][0] === name) {
+          return entries[i][1]
+        }
+      }
+      return null
+    }
+
+    /**
+     * Return all fields values given name
+     *
+     * @param   {string}  name  Fields name
+     * @return  {Array}         [{String|File}]
+     */
+    getAll (name) {
+      ensureArgs(arguments, 1)
+      const result = []
+      name = String(name)
+      each(this._data, data => {
+        data[0] === name && result.push(data[1])
+      })
+
+      return result
+    }
+
+    /**
+     * Check for field name existence
+     *
+     * @param   {string}   name  Field name
+     * @return  {boolean}
+     */
+    has (name) {
+      ensureArgs(arguments, 1)
+      name = String(name)
+      for (let i = 0; i < this._data.length; i++) {
+        if (this._data[i][0] === name) {
+          return true
+        }
+      }
+      return false
+    }
+
+    /**
+     * Iterate over all fields name
+     *
+     * @return {Iterator}
+     */
+    * keys () {
+      for (const [name] of this) {
+        yield name
+      }
+    }
+
+    /**
+     * Overwrite all values given name
+     *
+     * @param   {string}    name      Filed name
+     * @param   {string}    value     Field value
+     * @param   {string=}   filename  Filename (optional)
+     */
+    set (name, value, filename) {
+      ensureArgs(arguments, 2)
+      name = String(name)
+      /** @type {[string, string|File][]} */
+      const result = []
+      const args = normalizeArgs(name, value, filename)
+      let replace = true
+
+      // - replace the first occurrence with same name
+      // - discards the remaining with same name
+      // - while keeping the same order items where added
+      each(this._data, data => {
+        data[0] === name
+          ? replace && (replace = !result.push(args))
+          : result.push(data)
+      })
+
+      replace && result.push(args)
+
+      this._data = result
+    }
+
+    /**
+     * Iterate over all fields
+     *
+     * @return {Iterator}
+     */
+    * values () {
+      for (const [, value] of this) {
+        yield value
+      }
+    }
+
+    /**
+     * Return a native (perhaps degraded) FormData with only a `append` method
+     * Can throw if it's not supported
+     *
+     * @return {FormData}
+     */
+    ['_asNative'] () {
+      const fd = new _FormData()
+
+      for (const [name, value] of this) {
+        fd.append(name, value)
+      }
+
+      return fd
+    }
+
+    /**
+     * [_blob description]
+     *
+     * @return {Blob} [description]
+     */
+    ['_blob'] () {
+        const boundary = '----formdata-polyfill-' + Math.random(),
+          chunks = [],
+          p = `--${boundary}\r\nContent-Disposition: form-data; name="`
+        this.forEach((value, name) => typeof value == 'string'
+          ? chunks.push(p + escape(normalizeLinefeeds(name)) + `"\r\n\r\n${normalizeLinefeeds(value)}\r\n`)
+          : chunks.push(p + escape(normalizeLinefeeds(name)) + `"; filename="${escape(value.name)}"\r\nContent-Type: ${value.type||"application/octet-stream"}\r\n\r\n`, value, `\r\n`))
+        chunks.push(`--${boundary}--`)
+        return new Blob(chunks, {
+          type: "multipart/form-data; boundary=" + boundary
+        })
+    }
+
+    /**
+     * The class itself is iterable
+     * alias for formdata.entries()
+     *
+     * @return {Iterator}
+     */
+    [Symbol.iterator] () {
+      return this.entries()
+    }
+
+    /**
+     * Create the default string description.
+     *
+     * @return  {string} [object FormData]
+     */
+    toString () {
+      return '[object FormData]'
+    }
+  }
+
+  if (_match && !_match.matches) {
+    _match.matches =
+      _match.matchesSelector ||
+      _match.mozMatchesSelector ||
+      _match.msMatchesSelector ||
+      _match.oMatchesSelector ||
+      _match.webkitMatchesSelector ||
+      function (s) {
+        var matches = (this.document || this.ownerDocument).querySelectorAll(s)
+        var i = matches.length
+        while (--i >= 0 && matches.item(i) !== this) {}
+        return i > -1
+      }
+  }
+
+  if (stringTag) {
+    /**
+     * Create the default string description.
+     * It is accessed internally by the Object.prototype.toString().
+     */
+    FormDataPolyfill.prototype[stringTag] = 'FormData'
+  }
+
+  // Patch navigator.sendBeacon to use native FormData
+  if (_sendBeacon) {
+    global.navigator.sendBeacon = function (url, data) {
+      if (data instanceof FormDataPolyfill) {
+        data = data['_asNative']()
+      }
+      return _sendBeacon.call(this, url, data)
+    }
+  }
+
+  global['FormData'] = FormDataPolyfill
+}
+})();
+
+// end third party code.
+// It assigned its classes to the window; make them unseen, like the others.
+for (const k of ["TextEncoder", "TextDecoder", "Blob", "File", "FileReader",
+"URLSearchParams", "FormData"])
+    odp(window, k, {enumerable: false, writable: true, configurable: true});
+sfts(TextEncoder);
+sfts(TextDecoder);
 swp("MessagePort", mw$.MessagePort)
 swp("MessageChannel", mw$.MessageChannel)
 
 /*********************************************************************
-Placeholders for the streams api, which we have not implemented.
-Some gatekeepers, cloudflare among them, look at ReadableStream.prototype
-and its friends without ever making a stream; with no class at all,
-the script blows up and the page goes nowhere.
-The classes and their methods are here, so that such a script can go on.
-Any attempt to make or use a stream throws an error, and says so at db3,
-so we know which sites need the real thing.
+The streams api: ReadableStream, WritableStream, TransformStream,
+their readers, writers and controllers, the queuing strategies,
+and the text encoder and decoder streams.
+Each stream keeps its state in an object under a private symbol.
+Chunks and sizes are in a queue, and the high water mark holds back
+pull() on the reading side and writer.ready on the writing side.
+What is missing: byob readers, and thus byobRequest in a byte stream,
+which otherwise acts as a default stream; transferring a stream;
+CompressionStream and DecompressionStream, which throw and say so at db3.
 *********************************************************************/
-{
-    const spec = {
-        ReadableStream: ["cancel", "getReader", "pipeThrough", "pipeTo", "tee", "values"],
-        WritableStream: ["abort", "close", "getWriter"],
-        TransformStream: [],
-        ReadableStreamDefaultReader: ["read", "releaseLock", "cancel"],
-        ReadableStreamBYOBReader: ["read", "releaseLock", "cancel"],
-        ReadableStreamDefaultController: ["close", "enqueue", "error"],
-        ReadableByteStreamController: ["close", "enqueue", "error"],
-        WritableStreamDefaultWriter: ["abort", "close", "releaseLock", "write"],
-        WritableStreamDefaultController: ["error"],
-        TransformStreamDefaultController: ["enqueue", "error", "terminate"],
-        ByteLengthQueuingStrategy: [],
-        CountQueuingStrategy: [],
-        TextEncoderStream: [],
-        TextDecoderStream: [],
-        CompressionStream: [],
-        DecompressionStream: [],
+;(function() {
+const $ = Symbol("stream state");
+const illegal = () => { throw new TypeError("Illegal constructor"); };
+const handled = (p) => (p.catch(eb$voidfunction), p);
+// call a function of the source or sink, and always get a promise back
+const attempt = (f) => {
+    try { return Promise.resolve(f()); } catch(e) { return Promise.reject(e); }
+};
+const method = (o, name) => {
+    const f = o[name];
+    if (f === undefined || f === null) return null;
+    if (typeof f != "function")
+        throw new TypeError(name + " is not a function");
+    return f.bind(o);
+};
+const waterMark = (strategy, dflt) => {
+    let h = strategy?.highWaterMark;
+    if (h === undefined) return dflt;
+    h = Number(h);
+    if (isNaN(h) || h < 0) throw new RangeError("invalid highWaterMark");
+    return h;
+};
+const sizer = (strategy) => {
+    const f = strategy?.size;
+    if (f === undefined) return () => 1;
+    if (typeof f != "function") throw new TypeError("size is not a function");
+    return (chunk) => {
+        const n = Number(f(chunk));
+        if (!(n >= 0) || n == Infinity)
+            throw new RangeError("invalid chunk size");
+        return n;
     };
-    const fail = (what) => {
-        alert3("streams not implemented: " + what);
-        throw new TypeError(what + " is not implemented");
-    };
-    for (const name in spec) {
-        // computed keys, so that each class and method has its proper name
-        const c = ({[name]: class {
-            constructor() { fail("new " + name); }
-        }})[name];
-        for (const m of spec[name])
-            c.prototype[m] = ({[m]() { fail(name + "." + m); }})[m];
-        swc(c);
+};
+
+class CountQueuingStrategy {
+    constructor(init) { this.highWaterMark = Number(init.highWaterMark); }
+    size() { return 1; }
+}
+class ByteLengthQueuingStrategy {
+    constructor(init) { this.highWaterMark = Number(init.highWaterMark); }
+    size(chunk) { return chunk.byteLength; }
+}
+
+// the reading side
+
+function rsDesired(s) {
+    if (s.state == "errored") return null;
+    if (s.state == "closed") return 0;
+    return s.hwm - s.total;
+}
+function rsPull(s) {
+    if (s.state != "readable" || s.closeReq || !s.started) return;
+    if (!(s.reader && s.reader[$].reads.length) && rsDesired(s) <= 0) return;
+    if (s.pulling) { s.pullAgain = true; return; }
+    s.pulling = true;
+    attempt(() => s.pull && s.pull(s.controller)).then(() => {
+        s.pulling = false;
+        if (s.pullAgain) { s.pullAgain = false; rsPull(s); }
+    }, (e) => rsError(s, e));
+}
+function rsClose(s) {
+    s.state = "closed";
+    if (!s.reader) return;
+    const q = s.reader[$];
+    for (const r of q.reads.splice(0)) r.resolve({value: undefined, done: true});
+    q.closedResolve();
+}
+function rsError(s, e) {
+    if (s.state != "readable") return;
+    s.state = "errored", s.error = e, s.queue = [], s.total = 0;
+    if (!s.reader) return;
+    const q = s.reader[$];
+    for (const r of q.reads.splice(0)) r.reject(e);
+    q.closedReject(e);
+}
+function rsCancel(s, reason) {
+    s.disturbed = true;
+    if (s.state == "closed") return Promise.resolve();
+    if (s.state == "errored") return Promise.reject(s.error);
+    s.queue = [], s.total = 0;
+    rsClose(s);
+    return attempt(() => s.cancel && s.cancel(reason)).then(eb$voidfunction);
+}
+
+class ReadableStreamDefaultController {
+    constructor() { illegal(); }
+    get desiredSize() { return rsDesired(this[$]); }
+    close() {
+        const s = this[$];
+        if (s.closeReq || s.state != "readable")
+            throw new TypeError("the stream is closed or errored");
+        s.closeReq = true;
+        if (!s.queue.length) rsClose(s);
+    }
+    enqueue(chunk) {
+        const s = this[$];
+        if (s.closeReq || s.state != "readable")
+            throw new TypeError("the stream is closed or errored");
+        if (s.reader && s.reader[$].reads.length)
+            s.reader[$].reads.shift().resolve({value: chunk, done: false});
+        else {
+            let n;
+            try { n = s.size(chunk); } catch(e) { rsError(s, e); throw e; }
+            s.queue.push({chunk, n});
+            s.total += n;
+        }
+        rsPull(s);
+    }
+    error(e) { rsError(this[$], e); }
+}
+class ReadableByteStreamController {
+    constructor() { illegal(); }
+    get byobRequest() { return null; }
+    get desiredSize() { return rsDesired(this[$]); }
+    enqueue(chunk) {
+        if (!ArrayBuffer.isView(chunk))
+            throw new TypeError("chunk is not an ArrayBufferView");
+        ReadableStreamDefaultController.prototype.enqueue.call(this, chunk);
     }
 }
-swp("mp$registry", []) // MessagePort registry
-swpc("URLSearchParams", mw$.URLSearchParams);
+ReadableByteStreamController.prototype.close =
+ReadableStreamDefaultController.prototype.close;
+ReadableByteStreamController.prototype.error =
+ReadableStreamDefaultController.prototype.error;
+
+class ReadableStreamDefaultReader {
+    constructor(stream) {
+        if (!(stream instanceof ReadableStream))
+            throw new TypeError("not a ReadableStream");
+        if (stream.locked) throw new TypeError("the stream is locked");
+        const s = stream[$], q = {stream: s, reads: []};
+        q.closed = handled(new Promise((resolve, reject) => {
+            q.closedResolve = resolve, q.closedReject = reject;
+        }));
+        this[$] = q, s.reader = this;
+        if (s.state == "closed") q.closedResolve();
+        if (s.state == "errored") q.closedReject(s.error);
+    }
+    get closed() { return this[$].closed; }
+    read() {
+        const q = this[$], s = q.stream;
+        if (!s) return Promise.reject(new TypeError("the reader was released"));
+        s.disturbed = true;
+        if (s.state == "errored") return Promise.reject(s.error);
+        if (s.queue.length) {
+            const {chunk, n} = s.queue.shift();
+            s.total = Math.max(s.total - n, 0);
+            if (s.closeReq && !s.queue.length) rsClose(s);
+            else rsPull(s);
+            return Promise.resolve({value: chunk, done: false});
+        }
+        if (s.state == "closed")
+            return Promise.resolve({value: undefined, done: true});
+        return new Promise((resolve, reject) => {
+            q.reads.push({resolve, reject});
+            rsPull(s);
+        });
+    }
+    releaseLock() {
+        const q = this[$], s = q.stream;
+        if (!s) return;
+        const e = new TypeError("the reader was released");
+        for (const r of q.reads.splice(0)) r.reject(e);
+        if (s.state == "readable") q.closedReject(e);
+        else q.closed = handled(Promise.reject(e));
+        s.reader = null, q.stream = null;
+    }
+    cancel(reason) {
+        const s = this[$].stream;
+        if (!s) return Promise.reject(new TypeError("the reader was released"));
+        return rsCancel(s, reason);
+    }
+}
+class ReadableStreamBYOBReader {
+    constructor() {
+        alert3("streams not implemented: byob reader");
+        throw new TypeError("byob readers are not implemented");
+    }
+    read() { illegal(); }
+    releaseLock() { illegal(); }
+    cancel() { illegal(); }
+}
+
+class ReadableStream {
+    constructor(source, strategy) {
+        source ??= {};
+        if (typeof source != "object")
+            throw new TypeError("the source is not an object");
+        const bytes = source.type !== undefined;
+        if (bytes && String(source.type) != "bytes")
+            throw new TypeError("invalid stream type");
+        if (bytes && strategy?.size !== undefined)
+            throw new RangeError("a byte stream cannot have a size function");
+        const s = this[$] = {
+            state: "readable", queue: [], total: 0, reader: null,
+            started: false, pulling: false, pullAgain: false,
+            closeReq: false, disturbed: false,
+            hwm: waterMark(strategy, bytes ? 0 : 1),
+            size: bytes ? (c) => c.byteLength : sizer(strategy),
+            pull: method(source, "pull"), cancel: method(source, "cancel"),
+        };
+        const start = method(source, "start");
+        s.controller = Object.create((bytes ? ReadableByteStreamController :
+        ReadableStreamDefaultController).prototype);
+        s.controller[$] = s;
+        Promise.resolve(start ? start(s.controller) : undefined).then(() => {
+            s.started = true;
+            rsPull(s);
+        }, (e) => rsError(s, e));
+    }
+    get locked() { return !!this[$].reader; }
+    cancel(reason) {
+        if (this.locked)
+            return Promise.reject(new TypeError("the stream is locked"));
+        return rsCancel(this[$], reason);
+    }
+    getReader(options) {
+        if (options?.mode === undefined)
+            return new ReadableStreamDefaultReader(this);
+        if (String(options.mode) != "byob")
+            throw new TypeError("invalid reader mode");
+        return new ReadableStreamBYOBReader(this);
+    }
+    tee() {
+        const reader = this.getReader();
+        const ctl = [], canceled = [false, false], reasons = [];
+        let reading = false, again = false, settle;
+        const settled = new Promise((resolve) => settle = resolve);
+        const each = (f) => {
+            for (let i = 0; i < 2; ++i)
+                if (!canceled[i]) try { f(ctl[i]); } catch(e) { }
+        };
+        const pull = () => {
+            if (reading) { again = true; return; }
+            reading = true;
+            reader.read().then(({value, done}) => {
+                reading = false;
+                if (done) { each((c) => c.close()); settle(); return; }
+                each((c) => c.enqueue(value));
+                if (again) { again = false; pull(); }
+            }, (e) => { each((c) => c.error(e)); settle(); });
+        };
+        const branch = (i) => new ReadableStream({
+            start(c) { ctl[i] = c; },
+            pull,
+            cancel(reason) {
+                canceled[i] = true, reasons[i] = reason;
+                if (canceled[1 - i]) settle(reader.cancel(reasons));
+                return settled;
+            }
+        });
+        const pair = [branch(0), branch(1)];
+        reader.closed.catch((e) => each((c) => c.error(e)));
+        return pair;
+    }
+    pipeTo(dest, options) {
+        if (!(dest instanceof WritableStream))
+            return Promise.reject(new TypeError("not a WritableStream"));
+        if (this.locked || dest.locked)
+            return Promise.reject(new TypeError("the stream is locked"));
+        const {preventClose, preventAbort, preventCancel, signal} = options ?? {};
+        const rs = this[$], ws = dest[$];
+        const reader = this.getReader(), writer = dest.getWriter();
+        return new Promise((resolve, reject) => {
+            let shutting = false, lastWrite = Promise.resolve();
+            const finish = (failed, e) => {
+                reader.releaseLock();
+                writer.releaseLock();
+                if (signal) signal.removeEventListener("abort", onabort);
+                failed ? reject(e) : resolve();
+            };
+            // wait for the last write, take one last action, then settle
+            const shutdown = (action, failed, e) => {
+                if (shutting) return;
+                shutting = true;
+                const go = () => attempt(() => action && action()).
+                then(() => finish(failed, e), (e2) => finish(true, e2));
+                lastWrite.then(go, go);
+            };
+            const srcError = (e) =>
+                shutdown(preventAbort ? null : () => wsAbort(ws, e), true, e);
+            const destError = (e) =>
+                shutdown(preventCancel ? null : () => rsCancel(rs, e), true, e);
+            const onabort = () => {
+                const e = signal.reason;
+                shutdown(() => Promise.all([
+                    preventAbort ? null : wsAbort(ws, e),
+                    preventCancel ? null : rsCancel(rs, e)]), true, e);
+            };
+            if (signal) {
+                if (signal.aborted) { onabort(); return; }
+                signal.addEventListener("abort", onabort);
+            }
+            writer.closed.then(() =>
+            destError(new TypeError("the destination is closed")), destError);
+            const loop = () => {
+                if (shutting) return;
+                writer.ready.then(() => {
+                    if (shutting) return;
+                    reader.read().then(({value, done}) => {
+                        if (shutting) return;
+                        if (done) {
+                            shutdown(preventClose || ws.state != "writable" ||
+                            ws.closeReq ? null : () => wsClose(ws));
+                            return;
+                        }
+                        lastWrite = handled(writer.write(value));
+                        loop();
+                    }, srcError);
+                }, destError);
+            };
+            loop();
+        });
+    }
+    pipeThrough(pair, options) {
+        if (!(pair?.readable instanceof ReadableStream) ||
+        !(pair.writable instanceof WritableStream))
+            throw new TypeError("not a readable and writable pair");
+        if (this.locked || pair.writable.locked)
+            throw new TypeError("the stream is locked");
+        handled(this.pipeTo(pair.writable, options));
+        return pair.readable;
+    }
+    values(options) {
+        const reader = this.getReader();
+        let done = false;
+        const end = (v) => Promise.resolve({value: v, done: true});
+        return {
+            next() {
+                if (done) return end();
+                return reader.read().then((r) => {
+                    if (r.done) { done = true; reader.releaseLock(); }
+                    return r;
+                }, (e) => { done = true; reader.releaseLock(); throw e; });
+            },
+            return(v) {
+                if (done) return end(v);
+                done = true;
+                const p = options?.preventCancel ? null : reader.cancel(v);
+                reader.releaseLock();
+                return Promise.resolve(p).then(() => end(v));
+            },
+            [Symbol.asyncIterator]() { return this; }
+        };
+    }
+    static from(iterable) {
+        const f = iterable?.[Symbol.asyncIterator] ?? iterable?.[Symbol.iterator];
+        if (typeof f != "function") throw new TypeError("not iterable");
+        const it = f.call(iterable);
+        return new ReadableStream({
+            pull(c) {
+                return Promise.resolve(it.next()).then((r) => {
+                    if (r.done) { c.close(); return; }
+                    return Promise.resolve(r.value).then((v) => c.enqueue(v));
+                });
+            },
+            cancel(reason) {
+                if (it.return)
+                    return Promise.resolve(it.return(reason)).then(eb$voidfunction);
+            }
+        }, {highWaterMark: 0});
+    }
+}
+ReadableStream.prototype[Symbol.asyncIterator] = ReadableStream.prototype.values;
+
+// the writing side
+
+function wsDesired(s) {
+    if (s.state == "errored") return null;
+    if (s.state == "closed") return 0;
+    return s.hwm - s.total;
+}
+// writer.ready is pending while the queue is full
+function wsReady(s) {
+    const w = s.writer && s.writer[$];
+    if (!w || s.state != "writable") return;
+    const full = wsDesired(s) <= 0 && !s.closeReq;
+    if (full && !w.readyResolve)
+        w.ready = handled(new Promise((resolve, reject) => {
+            w.readyResolve = resolve, w.readyReject = reject;
+        }));
+    if (!full && w.readyResolve) { w.readyResolve(); w.readyResolve = null; }
+}
+function wsError(s, e) {
+    if (s.state != "writable") return;
+    s.state = "errored", s.error = e, s.total = 0;
+    for (const x of s.queue.splice(0)) x.reject(e);
+    if (s.closeReq) { s.closeReq.reject(e); s.closeReq = null; }
+    const w = s.writer && s.writer[$];
+    if (!w) return;
+    w.closedReject(e);
+    if (w.readyResolve) { w.readyReject(e); w.readyResolve = null; }
+    else w.ready = handled(Promise.reject(e));
+}
+// write the next chunk, or close when the queue is empty
+function wsAdvance(s) {
+    if (!s.started || s.busy || s.state != "writable") return;
+    const idle = () => {
+        s.busy = false;
+        if (s.onidle) s.onidle();
+    };
+    if (s.queue.length) {
+        const x = s.queue[0];
+        s.busy = true;
+        attempt(() => s.write && s.write(x.chunk, s.controller)).then(() => {
+            if (s.queue[0] === x) {
+                s.queue.shift();
+                s.total = Math.max(s.total - x.n, 0);
+            }
+            x.resolve();
+            idle();
+            wsReady(s);
+            wsAdvance(s);
+        }, (e) => { idle(); wsError(s, e); });
+        return;
+    }
+    if (!s.closeReq) return;
+    s.busy = true;
+    attempt(() => s.close && s.close()).then(() => {
+        const c = s.closeReq;
+        s.closeReq = null, s.state = "closed";
+        idle();
+        c.resolve();
+        const w = s.writer && s.writer[$];
+        if (w) w.closedResolve();
+    }, (e) => { idle(); wsError(s, e); });
+}
+function wsClose(s) {
+    return new Promise((resolve, reject) => {
+        s.closeReq = {resolve, reject};
+        wsReady(s);
+        wsAdvance(s);
+    });
+}
+function wsAbort(s, reason) {
+    if (s.state != "writable") return Promise.resolve();
+    s.abortCtl.abort(reason);
+    const busy = s.busy;
+    wsError(s, reason);
+    const run = () => attempt(() => s.abort && s.abort(reason)).
+    then(eb$voidfunction);
+    if (!busy) return run();
+    // let the write that is under way finish first
+    return new Promise((resolve, reject) => {
+        s.onidle = () => { s.onidle = null; run().then(resolve, reject); };
+    });
+}
+function wsWrite(s, chunk) {
+    if (s.state == "errored") return Promise.reject(s.error);
+    if (s.state == "closed" || s.closeReq)
+        return Promise.reject(new TypeError("the stream is closed"));
+    let n;
+    try { n = s.size(chunk); } catch(e) { wsError(s, e); return Promise.reject(e); }
+    return new Promise((resolve, reject) => {
+        s.queue.push({chunk, n, resolve, reject});
+        s.total += n;
+        wsReady(s);
+        wsAdvance(s);
+    });
+}
+function wsCloseChecked(s) {
+    if (s.state == "errored") return Promise.reject(s.error);
+    if (s.state == "closed" || s.closeReq)
+        return Promise.reject(new TypeError("the stream is closed"));
+    return wsClose(s);
+}
+
+class WritableStreamDefaultController {
+    constructor() { illegal(); }
+    get signal() { return this[$].abortCtl.signal; }
+    error(e) { wsError(this[$], e); }
+}
+
+class WritableStreamDefaultWriter {
+    constructor(stream) {
+        if (!(stream instanceof WritableStream))
+            throw new TypeError("not a WritableStream");
+        if (stream.locked) throw new TypeError("the stream is locked");
+        const s = stream[$], w = {stream: s, readyResolve: null};
+        w.closed = handled(new Promise((resolve, reject) => {
+            w.closedResolve = resolve, w.closedReject = reject;
+        }));
+        w.ready = Promise.resolve();
+        this[$] = w, s.writer = this;
+        if (s.state == "writable") wsReady(s);
+        if (s.state == "closed") w.closedResolve();
+        if (s.state == "errored") {
+            w.closedReject(s.error);
+            w.ready = handled(Promise.reject(s.error));
+        }
+    }
+    get closed() { return this[$].closed; }
+    get ready() { return this[$].ready; }
+    get desiredSize() {
+        const s = this[$].stream;
+        if (!s) throw new TypeError("the writer was released");
+        return wsDesired(s);
+    }
+    write(chunk) {
+        const s = this[$].stream;
+        if (!s) return Promise.reject(new TypeError("the writer was released"));
+        return wsWrite(s, chunk);
+    }
+    close() {
+        const s = this[$].stream;
+        if (!s) return Promise.reject(new TypeError("the writer was released"));
+        return wsCloseChecked(s);
+    }
+    abort(reason) {
+        const s = this[$].stream;
+        if (!s) return Promise.reject(new TypeError("the writer was released"));
+        return wsAbort(s, reason);
+    }
+    releaseLock() {
+        const w = this[$], s = w.stream;
+        if (!s) return;
+        const e = new TypeError("the writer was released");
+        if (s.state == "writable") w.closedReject(e);
+        else w.closed = handled(Promise.reject(e));
+        if (w.readyResolve) { w.readyReject(e); w.readyResolve = null; }
+        else w.ready = handled(Promise.reject(e));
+        s.writer = null, w.stream = null;
+    }
+}
+
+class WritableStream {
+    constructor(sink, strategy) {
+        sink ??= {};
+        if (typeof sink != "object")
+            throw new TypeError("the sink is not an object");
+        if (sink.type !== undefined)
+            throw new RangeError("invalid stream type");
+        const s = this[$] = {
+            state: "writable", queue: [], total: 0, writer: null,
+            started: false, busy: false, closeReq: null, onidle: null,
+            hwm: waterMark(strategy, 1), size: sizer(strategy),
+            write: method(sink, "write"), close: method(sink, "close"),
+            abort: method(sink, "abort"), abortCtl: new AbortController,
+        };
+        const start = method(sink, "start");
+        s.controller = Object.create(WritableStreamDefaultController.prototype);
+        s.controller[$] = s;
+        Promise.resolve(start ? start(s.controller) : undefined).then(() => {
+            s.started = true;
+            wsAdvance(s);
+        }, (e) => wsError(s, e));
+    }
+    get locked() { return !!this[$].writer; }
+    abort(reason) {
+        if (this.locked)
+            return Promise.reject(new TypeError("the stream is locked"));
+        return wsAbort(this[$], reason);
+    }
+    close() {
+        if (this.locked)
+            return Promise.reject(new TypeError("the stream is locked"));
+        return wsCloseChecked(this[$]);
+    }
+    getWriter() { return new WritableStreamDefaultWriter(this); }
+}
+
+// a writable side that feeds a readable side through transform()
+
+class TransformStreamDefaultController {
+    constructor() { illegal(); }
+    get desiredSize() { return this[$].rc.desiredSize; }
+    enqueue(chunk) { this[$].fed = true; this[$].rc.enqueue(chunk); }
+    error(e) {
+        this[$].rc.error(e);
+        wsError(this[$].writable[$], e);
+    }
+    terminate() {
+        try { this[$].rc.close(); } catch(e) { }
+        wsError(this[$].writable[$], new TypeError("the stream was terminated"));
+    }
+}
+
+class TransformStream {
+    constructor(transformer, writableStrategy, readableStrategy) {
+        const t = transformer ?? {};
+        if (t.readableType !== undefined || t.writableType !== undefined)
+            throw new RangeError("invalid stream type");
+        const start = method(t, "start"), transform = method(t, "transform");
+        const flush = method(t, "flush"), cancel = method(t, "cancel");
+        const ctl = Object.create(TransformStreamDefaultController.prototype);
+        const me = ctl[$] = this[$] = {};
+        // a write waits here until the readable side wants a chunk
+        let wanted = false, release = null;
+        me.readable = new ReadableStream({
+            start(c) { me.rc = c; },
+            pull() {
+                if (release) { release(); release = null; }
+                else wanted = true;
+            },
+            cancel(reason) {
+                wsError(me.writable[$], reason);
+                if (cancel) return cancel(reason);
+            }
+        }, {highWaterMark: waterMark(readableStrategy, 0),
+        size: readableStrategy?.size});
+        const fail = (e) => { me.rc.error(e); throw e; };
+        me.writable = new WritableStream({
+            start() { if (start) return start(ctl); },
+            write(chunk) {
+                // If the transform puts nothing out, as when it is gathering
+                // its input, the reader still wants a chunk; take the next write.
+                const run = () => {
+                    me.fed = false;
+                    return attempt(() => transform ?
+                    transform(chunk, ctl) : ctl.enqueue(chunk)).then(() => {
+                        if (!me.fed) wanted = true;
+                    }, fail);
+                };
+                if (wanted || me.rc.desiredSize > 0) { wanted = false; return run(); }
+                return new Promise((resolve) => release = resolve).then(run);
+            },
+            close() {
+                return attempt(() => flush && flush(ctl)).then(() => {
+                    try { me.rc.close(); } catch(e) { }
+                }, fail);
+            },
+            abort(reason) {
+                me.rc.error(reason);
+                if (cancel) return cancel(reason);
+            }
+        }, writableStrategy);
+    }
+    get readable() { return this[$].readable; }
+    get writable() { return this[$].writable; }
+}
+
+class TextEncoderStream {
+    constructor() {
+        const enc = new TextEncoder;
+        this[$] = new TransformStream({
+            transform(chunk, c) {
+                chunk = String(chunk);
+                // copy to an array of this window, not the master window
+                if (chunk) c.enqueue(Uint8Array.from(enc.encode(chunk)));
+            }
+        });
+    }
+    get encoding() { return "utf-8"; }
+    get readable() { return this[$].readable; }
+    get writable() { return this[$].writable; }
+}
+
+// Our TextDecoder is utf-8 only, and has no stream option, so the bytes
+// of a character that is split between two chunks are held back here.
+class TextDecoderStream {
+    constructor(label = "utf-8", options) {
+        const dec = new TextDecoder(label, options);
+        let held = new Uint8Array(0);
+        this.encoding = String(label).toLowerCase().replace(/^utf8$/, "utf-8");
+        this.fatal = !!options?.fatal;
+        this.ignoreBOM = !!options?.ignoreBOM;
+        this[$] = new TransformStream({
+            transform(chunk, c) {
+                let b = ArrayBuffer.isView(chunk) ?
+                new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength) :
+                new Uint8Array(chunk);
+                if (held.length) {
+                    const joined = new Uint8Array(held.length + b.length);
+                    joined.set(held), joined.set(b, held.length);
+                    b = joined;
+                }
+                // find the lead byte of an unfinished character at the end
+                let keep = 0;
+                for (let i = 1; i <= 3 && i <= b.length; ++i) {
+                    const x = b[b.length - i];
+                    if ((x & 0xc0) == 0x80) continue;
+                    const need = x >= 0xf0 ? 4 : x >= 0xe0 ? 3 : x >= 0xc0 ? 2 : 1;
+                    if (need > i) keep = i;
+                    break;
+                }
+                held = b.slice(b.length - keep);
+                const text = dec.decode(b.subarray(0, b.length - keep));
+                if (text) c.enqueue(text);
+            },
+            flush(c) {
+                if (held.length) c.enqueue(dec.decode(held));
+            }
+        });
+    }
+    get readable() { return this[$].readable; }
+    get writable() { return this[$].writable; }
+}
+
+// Compression and its reverse. The chunks are gathered and the work is done
+// in one go when the writer closes, by zlib, so the answer is right but it
+// arrives at the end. Our data is all in memory anyway.
+const zipformats = ["gzip", "deflate", "deflate-raw"];
+function zipper(me, format, expand, name) {
+    format = "" + format;
+    if (!zipformats.includes(format))
+        throw new TypeError(`Failed to construct '${name}': Unsupported compression format: '${format}'`);
+    const held = [];
+    me[$] = new TransformStream({
+        transform(chunk) {
+            if (ArrayBuffer.isView(chunk))
+                held.push(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength).slice());
+            else if (chunk instanceof ArrayBuffer) held.push(new Uint8Array(chunk.slice(0)));
+            else throw new TypeError("The provided value is not of type '(ArrayBuffer or ArrayBufferView)'");
+        },
+        flush(c) {
+            let n = 0;
+            for (const b of held) n += b.length;
+            const all = new Uint8Array(n);
+            n = 0;
+            for (const b of held) all.set(b, n), n += b.length;
+            held.length = 0;
+            const out = eb$zip(format, all, expand);
+            if (!out) throw new TypeError(expand ? "The compressed data was not valid." : "compression failed");
+            if (out.byteLength) c.enqueue(new Uint8Array(out));
+        }
+    });
+}
+class CompressionStream {
+    constructor(format) {
+        if (!arguments.length) throw new TypeError("Failed to construct 'CompressionStream': 1 argument required, but only 0 present.");
+        zipper(this, format, false, "CompressionStream");
+    }
+    get readable() { return this[$].readable; }
+    get writable() { return this[$].writable; }
+}
+class DecompressionStream {
+    constructor(format) {
+        if (!arguments.length) throw new TypeError("Failed to construct 'DecompressionStream': 1 argument required, but only 0 present.");
+        zipper(this, format, true, "DecompressionStream");
+    }
+    get readable() { return this[$].readable; }
+    get writable() { return this[$].writable; }
+}
+
+for (const c of [ReadableStream, WritableStream, TransformStream,
+ReadableStreamDefaultReader, ReadableStreamBYOBReader,
+ReadableStreamDefaultController, ReadableByteStreamController,
+WritableStreamDefaultWriter, WritableStreamDefaultController,
+TransformStreamDefaultController,
+ByteLengthQueuingStrategy, CountQueuingStrategy,
+TextEncoderStream, TextDecoderStream,
+CompressionStream, DecompressionStream])
+    swc(c);
+})();
+swp("mp$registry", []); // MessagePort registry
 
 /*********************************************************************
 Web workers.
@@ -8134,22 +12407,61 @@ var x = {policyName: pn};
 for (var i in po) { x[i] = po[i]}
 return x;
 }
-swp("AbortSignal", function(){})
-AbortSignal.prototype = new EventTarget;
-AbortSignal.prototype.aborted = false;
-AbortSignal.prototype.reason = 0;
-AbortSignal.prototype.throwIfAborted = eb$voidfunction;
-AbortSignal.abort = function(){ var c = new AbortSignal(); c.aborted = true; return c; }
-AbortSignal.timeout = function(ms){ var c = new AbortSignal();
-// this is suppose to abort after a timeout period but I don't know how to do that
-if(typeof ms == "number") alert3("abort after " + ms + "ms not implemented");
-return c; }
+;(function() {
+// Abort the signal s, once, and tell those who are listening.
+function eb$signalAbort(s, reason)
+{
+    if(s.aborted) return;
+    if(reason === undefined)
+        reason = new DOMException("signal is aborted without reason", "AbortError");
+    odp(s, "aborted", {value: true, enumerable: true, configurable: true});
+    odp(s, "reason", {value: reason, enumerable: true, configurable: true});
+    s.dispatchEvent(new Event("abort", {bubbles: false, cancelable: false}));
+}
 
-swp("AbortController", function(){})
-odp(AbortController.prototype, "signal",
-{get:function(){return new AbortSignal}});
-AbortController.prototype.abort = function(){
-alert3("abort dom request not implemented"); }
+class AbortSignal extends EventTarget
+{
+    constructor()
+    {
+        super();
+        odp(this, "aborted", {value: false, enumerable: true, configurable: true});
+        odp(this, "reason", {value: undefined, enumerable: true, configurable: true});
+        this.onabort = null;
+    }
+    throwIfAborted() { if(this.aborted) throw this.reason; }
+    static abort(reason)
+    {
+        const s = new AbortSignal;
+        eb$signalAbort(s, reason);
+        return s;
+    }
+    static timeout(ms)
+    {
+        const s = new AbortSignal;
+        setTimeout(() => eb$signalAbort(s,
+            new DOMException("signal timed out", "TimeoutError")), ms);
+        return s;
+    }
+    // aborted when any of these signals is aborted
+    static any(list)
+    {
+        const s = new AbortSignal;
+        for(const x of list) {
+            if(x.aborted) { eb$signalAbort(s, x.reason); break; }
+            x.addEventListener("abort", () => eb$signalAbort(s, x.reason));
+        }
+        return s;
+    }
+}
+swdc(AbortSignal);
+
+class AbortController
+{
+    constructor() { odp(this, "signal", {value: new AbortSignal, enumerable: true}); }
+    abort(reason) { eb$signalAbort(this.signal, reason); }
+}
+swdc(AbortController);
+})();
 
 swpc("IntersectionObserverEntry", function(){})
 swpc("IntersectionObserver", function(callback, o){
@@ -8205,6 +12517,7 @@ queueMicrotask(() => this.callback([e], this));
 }
 IntersectionObserver.prototype.disconnect = eb$voidfunction
 IntersectionObserver.prototype.unobserve = eb$voidfunction
+IntersectionObserver.prototype.takeRecords = () => [];
 
 // more visual stuff. But nothing resizes in edbrowse, ever,
 // so this should be easy to stub out.
@@ -8232,7 +12545,7 @@ if (!window.DOMException) {
 // don't need these any more
 
 for (const k of [
-    "swgs", "swp", "swpv", "swpc", "swpp", "scts", "sfts", "swc", "sdp",
+    "swgs", "swp", "swpv", "swpvc", "swpc", "swpp", "scts", "sfts", "swc", "sdp",
     "sdpc", "swdc", "swde"
 ]) delete window[k];
 
