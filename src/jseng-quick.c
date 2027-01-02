@@ -2550,6 +2550,7 @@ make sure it isn't scp, sftp, etc. */
 // These are already false because of memset above, I'm just sayin...
     g.down_ok = g.pg_ok = false;
     g.headrequest = dohead;
+    g.foreground = true;
 // Do you want to use your own version of a script, with tracing etc?
 // If the url is reliable, you can put an entry in jslocal, and it will be
 // honored here, but, you won't get the http headers, such as content-type,
@@ -2618,11 +2619,13 @@ static JSValue nat_playAudio(JSContext * cx, JSValueConst this, int argc, JSValu
 	memset(&g, 0, sizeof(g));
 	g.thisfile = cf->fileName;
 	g.uriEncoded = true;
-	g.pg_ok = pluginsOn, g.playonly = true;
+	g.pg_ok = pluginsOn;
+        g.playonly = true;
 // in case you would rather download it and control it yourself
 	g.down_ok = true;
 // If you want to download it, it shouldn't be done in background
 	down_bg = false;
+        g.foreground = true;
 	g.url = url;
 	debugPrint(3, "audio connect to %s", url);
 	httpConnect(&g);
