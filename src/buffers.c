@@ -6078,6 +6078,7 @@ If you turn on local ode, it activates all the curl machinery, so you
 probably don't want to do this unless you are indeed accessing web pages. */
             struct i_get g;
             memset(&g, 0, sizeof(g));
+            g.foreground = true;
             g.url = "http://abcxyz-012789-what.com";
             hlocal = false;
             httpConnect(&g);
@@ -6093,6 +6094,7 @@ probably don't want to do this unless you are indeed accessing web pages. */
         if(hlocal) {
             struct i_get g;
             memset(&g, 0, sizeof(g));
+            g.foreground = true;
             g.url = "http://abcxyz-012789-what.com";
             hlocal = false;
             httpConnect(&g);
